@@ -1,0 +1,252 @@
+package com.example.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.OjanthaContainer
+import com.example.model.AppConfig
+import com.example.model.AppTab
+import com.example.model.BotEngineState
+import com.example.model.CheckerState
+import com.example.model.CookieBucket
+import com.example.model.CookieEntry
+import com.example.model.TaskRatePreset
+import com.example.model.TelegramAuthState
+import com.example.service.BotAutomationService
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class OjanthaViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val container = OjanthaContainer.get(application)
+    private val configRepo = container.configRepository
+    private val vaultRepo = container.cookieVaultRepository
+    private val telegram = container.telegramClientManager
+    private val engine = container.engine
+
+    val config: StateFlow<AppConfig> = configRepo.configFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = AppConfig()
+    )
+
+    val cookieEntries: StateFlow<List<CookieEntry>> = vaultRepo.entries
+    val botState: StateFlow<BotEngineState> = engine.botState
+    val checkerState: StateFlow<CheckerState> = engine.checkerState
+    val telegramAuthState: StateFlow<TelegramAuthState> = telegram.authState
+
+    private val _selectedTab = MutableStateFlow(AppTab.DASHBOARD)
+    val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
+
+    private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val toastMessage = _toastMessage.asSharedFlow()
+
+    fun selectTab(tab: AppTab) {
+        _selectedTab.value = tab
+    }
+
+    fun toggleBotEngine() {
+        val currentState = botState.value
+        if (currentState.isRunning) {
+            BotAutomationService.stop(getApplication())
+            engine.stopBot()
+            emitToast("Bot engine stopped")
+        } else {
+            val cfg = config.value
+            if (telegramAuthState.value !is TelegramAuthState.Ready) {
+                emitToast("Connect Telegram in the Telegram tab first")
+                _selectedTab.value = AppTab.TELEGRAM
+                return
+            }
+            if (cfg.targetBotUsername.isBlank()) {
+                emitToast("Enter Target Bot Username in Bot Studio")
+                _selectedTab.value = AppTab.BOT_STUDIO
+                return
+            }
+            BotAutomationService.start(getApplication())
+            emitToast("Engine started targeting ${cfg.targetBotUsername}")
+        }
+    }
+
+    fun clearBotLogs() = engine.clearBotLogs()
+
+    fun selectPreset(presetId: String) {
+        viewModelScope.launch {
+            configRepo.selectPreset(presetId)
+            val name = config.value.ratePresets.firstOrNull { it.id == presetId }?.label ?: "Preset"
+            emitToast("Active rate: $name")
+        }
+    }
+
+    fun saveBotSettings(
+        targetBotUsername: String,
+        startCommand: String,
+        tasksMenuButton: String,
+        startTaskButton: String,
+        confirmRegisteredButton: String,
+        taskTwoFaKey: String,
+        batchLimit: Int,
+        batchCooldownMinutes: Int,
+        hourlyZeroCooldownMinutes: Int,
+        checkerDelayMs: Long
+    ) {
+        viewModelScope.launch {
+            configRepo.saveBotSettings(
+                targetBotUsername = targetBotUsername,
+                startCommand = startCommand,
+                tasksMenuButton = tasksMenuButton,
+                startTaskButton = startTaskButton,
+                confirmRegisteredButton = confirmRegisteredButton,
+                taskTwoFaKey = taskTwoFaKey,
+                batchLimit = batchLimit,
+                batchCooldownMinutes = batchCooldownMinutes,
+                hourlyZeroCooldownMinutes = hourlyZeroCooldownMinutes,
+                checkerDelayMs = checkerDelayMs
+            )
+            emitToast("Bot configuration saved")
+        }
+    }
+
+    fun upsertPreset(preset: TaskRatePreset) {
+        viewModelScope.launch {
+            configRepo.upsertPreset(preset, selectAfterSave = true)
+            emitToast("Rate preset saved & activated")
+        }
+    }
+
+    fun deletePreset(presetId: String) {
+        viewModelScope.launch {
+            configRepo.deletePreset(presetId)
+            emitToast("Preset removed")
+        }
+    }
+
+    fun resetPresetsToDefault() {
+        viewModelScope.launch {
+            configRepo.resetPresetsToDefault()
+            emitToast("Default presets restored")
+        }
+    }
+
+    fun saveAndConnectTelegram(
+        apiId: String,
+        apiHash: String,
+        phoneNumber: String,
+        cloudPassword: String
+    ) {
+        val parsedId = apiId.trim().toIntOrNull()
+        if (parsedId == null || parsedId <= 0 || apiHash.trim().isEmpty()) {
+            emitToast("Enter valid Telegram API ID & API Hash")
+            return
+        }
+        if (phoneNumber.trim().isEmpty()) {
+            emitToast("Enter phone number with country code (e.g. +880...)")
+            return
+        }
+        viewModelScope.launch {
+            configRepo.saveTelegramCredentials(apiId, apiHash, phoneNumber, cloudPassword)
+            telegram.connect(parsedId, apiHash.trim(), phoneNumber.trim(), cloudPassword)
+        }
+    }
+
+    fun submitTelegramCode(code: String) {
+        if (code.isBlank()) {
+            emitToast("Enter the Telegram verification code")
+            return
+        }
+        telegram.submitVerificationCode(code)
+    }
+
+    fun submitTelegramPassword(password: String) {
+        if (password.isBlank()) {
+            emitToast("Enter your Telegram 2FA cloud password")
+            return
+        }
+        telegram.submitPassword(password)
+    }
+
+    fun logoutTelegram() {
+        if (botState.value.isRunning) {
+            BotAutomationService.stop(getApplication())
+            engine.stopBot()
+        }
+        telegram.logout()
+        emitToast("Logged out from Telegram session")
+    }
+
+    // ── Cookie Vault & Live Checker ──────────────────────────────────
+    fun importCookiesFromText(rawText: String) {
+        viewModelScope.launch {
+            val count = vaultRepo.importFromText(rawText)
+            emitToast(
+                if (count > 0) "Added $count new cookies to queue"
+                else "No new valid sessionid cookies found"
+            )
+        }
+    }
+
+    fun importCookiesFromUri(uri: Uri) {
+        viewModelScope.launch {
+            val resolver = getApplication<Application>().contentResolver
+            val count = vaultRepo.importFromUri(resolver, uri)
+            emitToast(
+                if (count > 0) "Imported $count cookies from file"
+                else "No new cookies found in selected file"
+            )
+        }
+    }
+
+    fun exportBucketToUri(uri: Uri, bucket: CookieBucket) {
+        viewModelScope.launch {
+            val resolver = getApplication<Application>().contentResolver
+            val count = vaultRepo.exportBucketToUri(resolver, uri, bucket)
+            emitToast("Exported $count ${bucket.displayName} cookies")
+        }
+    }
+
+    fun backupQueue() {
+        viewModelScope.launch {
+            val name = vaultRepo.backupQueue()
+            emitToast(if (name != null) "Backup saved: $name" else "Queue is empty")
+        }
+    }
+
+    fun promoteLiveToQueue() {
+        viewModelScope.launch {
+            val moved = vaultRepo.promoteLiveToQueue()
+            emitToast("Moved $moved live cookies to queue")
+        }
+    }
+
+    fun clearBucket(bucket: CookieBucket) {
+        viewModelScope.launch {
+            vaultRepo.clearBucket(bucket)
+            emitToast("Cleared ${bucket.displayName} list")
+        }
+    }
+
+    fun deleteCookieEntry(entry: CookieEntry) {
+        viewModelScope.launch {
+            vaultRepo.deleteEntry(entry)
+        }
+    }
+
+    fun startLiveChecker() {
+        engine.startLiveCheck(config.value)
+    }
+
+    fun stopLiveChecker() {
+        engine.stopLiveCheck()
+    }
+
+    private fun emitToast(msg: String) {
+        _toastMessage.tryEmit(msg)
+    }
+}

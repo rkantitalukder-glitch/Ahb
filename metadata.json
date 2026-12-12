@@ -1,0 +1,6 @@
+{
+  "name": "Ojantha",
+  "description": "Telegram and Instagram cookie automation suite with live validation and configurable bot rates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Ojantha</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_cookies">Cookies</string>
+    <string name="nav_bot_studio">Bot Studio</string>
+    <string name="nav_telegram">Telegram</string>
+    <string name="status_idle">Idle</string>
+    <string name="status_running">Running</string>
+    <string name="status_cooldown">Cooldown</string>
+    <string name="action_start_engine">Start Engine</string>
+    <string name="action_stop_engine">Stop Engine</string>
+    <string name="action_run_live_check">Run Live Check</string>
+    <string name="action_import_cookies">Import .txt</string>
+    <string name="action_paste_cookies">Paste</string>
+    <string name="action_export_cookies">Export</string>
+    <string name="notif_channel_name">Ojantha Bot Engine</string>
+    <string name="notif_channel_desc">Shows live automation progress for Telegram and Instagram tasks</string>
+</resources>
