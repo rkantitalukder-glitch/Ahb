@@ -301,74 +301,139 @@ class BotAutomationEngine(
     private suspend fun getNewTaskFromBot(chatId: Long, config: AppConfig): BotTaskPayload? {
         val preset = config.activePreset
         _botState.update { it.copy(currentAction = "Searching Task...") }
-        addBotLog(LogLevel.INFO, "Navigating ${config.targetBotUsername} (${preset.label})...")
+        addBotLog(LogLevel.INFO, "Starting ${config.targetBotUsername} (${preset.label})...")
 
+        // Step 1: Send /start and wait for bot's NEW welcome/menu message
+        var anchorId = telegram.getLatestIncomingMessageId(chatId)
         safeSend(chatId, config.startCommand)
-        delay(1_000L)
-        safeSend(chatId, config.tasksMenuButton)
-
-        if (preset.categoryButton.isNotBlank()) {
-            if (!telegram.clickButtonMatching(chatId, preset.categoryButton)) {
-                safeSend(chatId, preset.categoryButton)
-            } else {
-                delay(2_000L)
-            }
-        }
-
-        if (preset.taskButton.isNotBlank() &&
-            !preset.taskButton.equals(preset.categoryButton, ignoreCase = true)
-        ) {
-            if (!telegram.clickButtonMatching(chatId, preset.taskButton)) {
-                safeSend(chatId, preset.taskButton)
-            } else {
-                delay(2_500L)
-            }
-        }
-
-        val availMsg = telegram.waitForBotMessage(
+        val welcomeMsgs = telegram.waitForNewBotMessages(
             chatId = chatId,
-            keywords = listOf("Available this hour"),
+            afterMessageId = anchorId,
             tries = 10,
-            delayMs = 1_500L
-        ) ?: return null
+            delayMs = 1_000L
+        )
+        if (welcomeMsgs.isEmpty()) {
+            addBotLog(LogLevel.WARN, "No response to ${config.startCommand}")
+            return null
+        }
+        anchorId = welcomeMsgs.maxOf { it.id }
 
-        val avail = Regex("Available this hour:\\s*(\\d+)", RegexOption.IGNORE_CASE)
-            .find(availMsg)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: -1
-        addBotLog(LogLevel.INFO, "Available this hour: $avail")
+        // Step 2: Click Tasks menu button on the active keyboard (matches 🎯 Tasks, 📋 Tasks, or custom)
+        val tasksClicked = telegram.clickButtonMatching(chatId, config.tasksMenuButton) ||
+            telegram.clickButtonMatching(chatId, "Tasks")
+        if (!tasksClicked) {
+            addBotLog(LogLevel.WARN, "Tasks button not found on keyboard; sending ${config.tasksMenuButton}")
+            safeSend(chatId, config.tasksMenuButton)
+        }
 
-        if (avail == 0) {
-            val waitMin = config.hourlyZeroCooldownMinutes
-            addBotLog(LogLevel.WARN, "Hourly limit reached. Sleeping ${waitMin}m...")
-            _botState.update { it.copy(currentAction = "Limit Reached") }
-            runCountdown(waitMin * 60)
+        val taskListMsgs = telegram.waitForNewBotMessages(
+            chatId = chatId,
+            afterMessageId = anchorId,
+            tries = 10,
+            delayMs = 1_000L
+        )
+        if (taskListMsgs.isEmpty()) {
+            addBotLog(LogLevel.WARN, "Bot did not reply with task menu.")
+            return null
+        }
+        anchorId = taskListMsgs.maxOf { it.id }
+
+        // Step 3: Optional category button (e.g. "🍪 ($0.0350)" in Taksly Bot; skipped in TaskCool Bot)
+        val catBtn = preset.categoryButton.trim()
+        if (catBtn.isNotEmpty() && !catBtn.equals(preset.taskButton.trim(), ignoreCase = true)) {
+            if (telegram.hasButtonMatching(chatId, catBtn)) {
+                telegram.clickButtonMatching(chatId, catBtn)
+                val subMsgs = telegram.waitForNewBotMessages(
+                    chatId = chatId,
+                    afterMessageId = anchorId,
+                    tries = 10,
+                    delayMs = 1_000L
+                )
+                if (subMsgs.isNotEmpty()) {
+                    anchorId = subMsgs.maxOf { it.id }
+                }
+            } else if (!telegram.hasButtonMatching(chatId, preset.taskButton)) {
+                addBotLog(LogLevel.ERR, "Category button '$catBtn' not found on bot menu!")
+                return null
+            }
+        }
+
+        // Step 4: Click the target task/rate button (e.g. "Create Inst (No 2FA) ($0.038)" or "🍪 Create Inst ($0.0300)")
+        val taskBtn = preset.taskButton.trim()
+        if (taskBtn.isNotEmpty()) {
+            val clickedTask = telegram.clickButtonMatching(chatId, taskBtn)
+            if (!clickedTask) {
+                addBotLog(LogLevel.ERR, "Task button '$taskBtn' not found on bot menu!")
+                return null
+            }
+        }
+
+        // Step 5: Wait for task overview (handles BOTH "Slots left: 129616/150000" & "Available this hour: 2429/2700")
+        val infoMsgs = telegram.waitForNewBotMessages(
+            chatId = chatId,
+            afterMessageId = anchorId,
+            keywords = listOf("Available this hour", "Slots left", "Review time", "Start"),
+            tries = 12,
+            delayMs = 1_000L
+        )
+        if (infoMsgs.isEmpty()) {
+            addBotLog(LogLevel.WARN, "Timed out waiting for task overview.")
+            return null
+        }
+        anchorId = infoMsgs.maxOf { it.id }
+
+        val overviewText = infoMsgs.joinToString("\n") { telegram.extractMessageText(it) }
+            .replace("`", "")
+            .replace("'", "")
+            .replace("\"", "")
+
+        val avail = Regex("(?:Available this hour|Slots left)\\s*:\\s*(\\d+)", RegexOption.IGNORE_CASE)
+            .find(overviewText)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: -1
+
+        if (avail >= 0) {
+            addBotLog(LogLevel.INFO, "Available slots: $avail")
+            if (avail == 0) {
+                val waitMin = config.hourlyZeroCooldownMinutes
+                addBotLog(LogLevel.WARN, "Limit reached (0 slots). Sleeping ${waitMin}m...")
+                _botState.update { it.copy(currentAction = "Limit Reached") }
+                runCountdown(waitMin * 60)
+                return null
+            }
+        }
+
+        // Step 6: Click Start button (matches "▶️ Start task", "▶️ Start", or custom)
+        _botState.update { it.copy(currentAction = "Requesting Start...") }
+        val startClicked = telegram.clickButtonMatching(chatId, config.startTaskButton) ||
+            telegram.clickButtonMatching(chatId, "Start")
+        if (!startClicked) {
+            addBotLog(LogLevel.ERR, "Start button not found on bot keyboard!")
             return null
         }
 
-        _botState.update { it.copy(currentAction = "Requesting Start...") }
-        if (!telegram.clickButtonMatching(chatId, config.startTaskButton)) {
-            safeSend(chatId, config.startTaskButton)
-            telegram.clickButtonMatching(chatId, config.startTaskButton)
-        }
-
+        // Step 7: Wait for task details (handles BOTH "Full name:" and "First name:", plus "Login:")
         _botState.update { it.copy(currentAction = "Fetching Task...") }
         val taskMsg = telegram.waitForBotMessage(
             chatId = chatId,
-            keywords = listOf("First name", "ogin", "Login"),
+            keywords = listOf("Full name", "First name", "Login", "ogin"),
+            afterMessageId = anchorId,
             tries = 15,
-            delayMs = 1_500L
-        ) ?: return null
+            delayMs = 1_200L
+        ) ?: run {
+            addBotLog(LogLevel.WARN, "Timed out waiting for task credentials.")
+            return null
+        }
 
-        val fnMatch = Regex("First\\s*name\\s*:?\\s*(.+)", RegexOption.IGNORE_CASE).find(taskMsg)
+        val fnMatch = Regex("(?:First\\s*name|Full\\s*name)\\s*:?\\s*(.+)", RegexOption.IGNORE_CASE).find(taskMsg)
         val lgMatch = Regex("(?:Login|ogin|Username)\\s*:?\\s*([A-Za-z0-9._]+)", RegexOption.IGNORE_CASE)
             .find(taskMsg)
 
         if (fnMatch == null || lgMatch == null) {
-            addBotLog(LogLevel.WARN, "Could not parse task fields from bot reply.")
+            addBotLog(LogLevel.WARN, "Could not parse Full/First name or Login from bot reply.")
             return null
         }
 
         var firstName = fnMatch.groupValues[1].lineSequence().first().trim()
-        firstName = firstName.split(Regex("\\s*(?:Login|ogin)", RegexOption.IGNORE_CASE))
+        firstName = firstName.split(Regex("\\s*(?:Login|ogin|Password)", RegexOption.IGNORE_CASE))
             .first().trim()
         val loginUsername = lgMatch.groupValues[1].trim()
 
@@ -384,26 +449,51 @@ class BotAutomationEngine(
 
     private suspend fun submitTaskToBot(chatId: Long, cookieOnly: String, config: AppConfig) {
         val preset = config.activePreset
-        val faMsg = telegram.waitForBotMessage(
+        val preSubmitId = telegram.getLatestIncomingMessageId(chatId)
+
+        // Wait briefly in case "Please send the account" / 2FA prompt arrived right after credentials
+        val promptMsgs = telegram.waitForNewBotMessages(
             chatId = chatId,
-            keywords = listOf("2FA key", "2fa", "FA key"),
-            tries = 3,
-            delayMs = 1_000L
+            afterMessageId = preSubmitId,
+            tries = 2,
+            delayMs = 800L
         )
-        if ((faMsg != null || preset.requiresTwoFa) && config.taskTwoFaKey.isNotBlank()) {
+        val promptText = promptMsgs.joinToString("\n") { telegram.extractMessageText(it) }
+        val asksForTwoFa = listOf("2FA key", "2fa", "FA key").any {
+            promptText.contains(it, ignoreCase = true)
+        }
+
+        if ((asksForTwoFa || preset.requiresTwoFa) && config.taskTwoFaKey.isNotBlank()) {
             addBotLog(LogLevel.INFO, "Sending Task 2FA Key...")
             safeSend(chatId, config.taskTwoFaKey)
             delay(1_000L)
         }
 
+        val beforeCookieId = telegram.getLatestIncomingMessageId(chatId)
         safeSend(chatId, cookieOnly)
-        delay(1_000L)
 
-        if (!telegram.clickButtonMatching(chatId, config.confirmRegisteredButton)) {
-            safeSend(chatId, config.confirmRegisteredButton)
-            telegram.clickButtonMatching(chatId, config.confirmRegisteredButton)
+        // Wait for bot reply to cookie submission
+        val replyMsgs = telegram.waitForNewBotMessages(
+            chatId = chatId,
+            afterMessageId = beforeCookieId,
+            tries = 8,
+            delayMs = 1_200L
+        )
+        if (replyMsgs.isNotEmpty()) {
+            val replyText = replyMsgs.joinToString(" ") { telegram.extractMessageText(it) }
+                .replace("\n", " ")
+                .trim()
+            if (replyText.isNotBlank()) {
+                addBotLog(LogLevel.INFO, "Bot: ${replyText.take(65)}")
+            }
         }
-        addBotLog(LogLevel.OK, "Task registered on ${config.targetBotUsername}!")
+
+        // Only click confirm button if it is configured AND actually present on the bot's keyboard
+        val confirmBtn = config.confirmRegisteredButton.trim()
+        if (confirmBtn.isNotEmpty() && telegram.hasButtonMatching(chatId, confirmBtn)) {
+            telegram.clickButtonMatching(chatId, confirmBtn)
+        }
+        addBotLog(LogLevel.OK, "Task submitted on ${config.targetBotUsername}!")
     }
 
     // ═══════════════════════════════════════════════════════════════════

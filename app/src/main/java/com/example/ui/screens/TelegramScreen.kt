@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,10 +16,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MarkEmailRead
@@ -43,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -61,12 +67,16 @@ import com.example.ui.theme.OjanthaColors
 fun TelegramScreen(
     config: AppConfig,
     authState: TelegramAuthState,
-    onSaveAndConnect: (apiId: String, apiHash: String, phone: String, password: String) -> Unit,
+    savedSessions: List<String>,
+    onSaveAndConnect: (apiId: String, apiHash: String, phone: String, password: String, sessionName: String) -> Unit,
+    onSwitchSavedSession: (String) -> Unit,
+    onDeleteSavedSession: (String) -> Unit,
     onSubmitCode: (String) -> Unit,
     onSubmitPassword: (String) -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var sessionName by remember(config.sessionName) { mutableStateOf(config.sessionName) }
     var apiId by remember(config.apiId) { mutableStateOf(config.apiId) }
     var apiHash by remember(config.apiHash) { mutableStateOf(config.apiHash) }
     var phone by remember(config.phoneNumber) { mutableStateOf(config.phoneNumber) }
@@ -77,13 +87,13 @@ fun TelegramScreen(
     var otpCode by remember { mutableStateOf("") }
     var promptPassword by remember { mutableStateOf("") }
 
-    LaunchedEffect(config) {
-        if (apiId.isBlank() && config.apiId.isNotBlank()) apiId = config.apiId
-        if (apiHash.isBlank() && config.apiHash.isNotBlank()) apiHash = config.apiHash
-        if (phone.isBlank() && config.phoneNumber.isNotBlank()) phone = config.phoneNumber
-        if (cloudPassword.isBlank() && config.telegramPassword.isNotBlank()) {
-            cloudPassword = config.telegramPassword
-        }
+    LaunchedEffect(config.sessionName) {
+        sessionName = config.sessionName
+    }
+
+    val isExistingSavedSession = remember(sessionName, savedSessions) {
+        val cleaned = sessionName.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        savedSessions.contains(cleaned)
     }
 
     LazyColumn(
@@ -109,7 +119,7 @@ fun TelegramScreen(
             ) {
                 SectionHeader(
                     title = "Telegram MTProto Session",
-                    subtitle = "TDLib real-time user client",
+                    subtitle = "Session: ${config.sessionName}",
                     trailing = {
                         StatusPill(label = badgeText, color = badgeColor)
                     }
@@ -182,7 +192,7 @@ fun TelegramScreen(
                                 tint = OjanthaColors.Crimson
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("LOGOUT SESSION", color = OjanthaColors.Crimson, fontWeight = FontWeight.Bold)
+                            Text("LOGOUT & DELETE SESSION", color = OjanthaColors.Crimson, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -197,7 +207,7 @@ fun TelegramScreen(
                                 strokeWidth = 2.5.dp
                             )
                             Text(
-                                text = "Handshaking with Telegram servers...",
+                                text = "Connecting session '${config.sessionName}'...",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = OjanthaColors.TextSub
                             )
@@ -206,7 +216,7 @@ fun TelegramScreen(
 
                     is TelegramAuthState.WaitCode -> {
                         Text(
-                            text = "Enter the login code sent to your Telegram app (${authState.phoneHint})",
+                            text = "First-time login for '${config.sessionName}'. Enter OTP sent to Telegram (${authState.phoneHint})",
                             style = MaterialTheme.typography.bodyMedium,
                             color = OjanthaColors.Gold
                         )
@@ -287,7 +297,7 @@ fun TelegramScreen(
 
                     is TelegramAuthState.Disconnected -> {
                         Text(
-                            text = "Enter your Telegram API ID, API Hash, and Phone Number below to connect.",
+                            text = "Enter a SESSION_NAME below. Once logged in, resuming that session skips OTP automatically.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = OjanthaColors.TextSub
                         )
@@ -296,14 +306,104 @@ fun TelegramScreen(
             }
         }
 
-        // 2. Telegram API Credentials Form
+        // 2. Saved Sessions Strip (Tap any saved SESSION_NAME to resume with NO OTP!)
+        if (savedSessions.isNotEmpty()) {
+            item {
+                GlassCard {
+                    SectionHeader(
+                        title = "Saved Sessions (No OTP)",
+                        subtitle = "Tap any saved session name to connect instantly"
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        savedSessions.forEach { saved ->
+                            val isActive = saved == config.sessionName.trim().replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        sessionName = saved
+                                        onSwitchSavedSession(saved)
+                                    }
+                                    .testTag("saved_session_chip_$saved"),
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isActive) OjanthaColors.EmeraldGlow else OjanthaColors.TerminalBg,
+                                border = BorderStroke(
+                                    1.2.dp,
+                                    if (isActive) OjanthaColors.Emerald else OjanthaColors.CardBorder
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = saved,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (isActive) OjanthaColors.Emerald else OjanthaColors.TextMain,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    IconButton(
+                                        onClick = { onDeleteSavedSession(saved) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "Delete Session $saved",
+                                            tint = OjanthaColors.TextDim,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Telegram API Credentials & SESSION_NAME Form
         item {
             GlassCard {
                 SectionHeader(
-                    title = "Telegram API Credentials",
-                    subtitle = "Obtained from my.telegram.org • Saved locally"
+                    title = "SESSION_NAME & API Credentials",
+                    subtitle = if (isExistingSavedSession) {
+                        "Session '$sessionName' is saved — connects without OTP"
+                    } else {
+                        "Obtained from my.telegram.org • Saved locally"
+                    }
                 )
                 Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = sessionName,
+                    onValueChange = { sessionName = it },
+                    label = { Text("SESSION_NAME (e.g. kahsjahdjajsh)") },
+                    placeholder = { Text("default_session") },
+                    leadingIcon = { Icon(Icons.Rounded.Badge, contentDescription = null) },
+                    trailingIcon = if (isExistingSavedSession) {
+                        {
+                            StatusPill(
+                                label = "SAVED",
+                                color = OjanthaColors.Emerald,
+                                showDot = false,
+                                modifier = Modifier.padding(end = 8.dp)
+                            )
+                        }
+                    } else null,
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("telegram_session_name_input")
+                )
+                Spacer(modifier = Modifier.height(10.dp))
 
                 OutlinedTextField(
                     value = apiId,
@@ -343,7 +443,7 @@ fun TelegramScreen(
                 OutlinedTextField(
                     value = phone,
                     onValueChange = { phone = it },
-                    label = { Text("Phone Number (with country code)") },
+                    label = { Text("Phone Number (only needed on 1st login)") },
                     placeholder = { Text("+8801XXXXXXXXX") },
                     leadingIcon = { Icon(Icons.Rounded.PhoneAndroid, contentDescription = null) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
@@ -377,18 +477,24 @@ fun TelegramScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Button(
-                    onClick = { onSaveAndConnect(apiId, apiHash, phone, cloudPassword) },
+                    onClick = {
+                        onSaveAndConnect(apiId, apiHash, phone, cloudPassword, sessionName)
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 52.dp)
                         .testTag("connect_telegram_button"),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = OjanthaColors.Gold,
-                        contentColor = Color(0xFF1A1200)
+                        containerColor = if (isExistingSavedSession) OjanthaColors.Emerald else OjanthaColors.Gold,
+                        contentColor = Color(0xFF0A140F)
                     )
                 ) {
-                    Text("SAVE & CONNECT TELEGRAM", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (isExistingSavedSession) "RESUME SAVED SESSION (NO OTP)"
+                        else "SAVE & CONNECT TELEGRAM",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }

@@ -24,6 +24,7 @@ class ConfigRepository(private val context: Context) {
         val API_HASH = stringPreferencesKey("api_hash")
         val PHONE_NUMBER = stringPreferencesKey("phone_number")
         val TELEGRAM_PASSWORD = stringPreferencesKey("telegram_password")
+        val SESSION_NAME = stringPreferencesKey("session_name")
         val TARGET_BOT_USERNAME = stringPreferencesKey("target_bot_username")
         val START_COMMAND = stringPreferencesKey("start_command")
         val TASKS_MENU_BUTTON = stringPreferencesKey("tasks_menu_button")
@@ -43,18 +44,29 @@ class ConfigRepository(private val context: Context) {
         val presets = if (presetsJson.isNullOrBlank()) {
             AppConfig.defaultRatePresets()
         } else {
-            decodePresets(presetsJson).ifEmpty { AppConfig.defaultRatePresets() }
+            decodePresets(presetsJson).map { preset ->
+                when (preset.id) {
+                    AppConfig.DEFAULT_PRESET_NO_2FA_ID if preset.categoryButton == "Insta" ->
+                        preset.copy(categoryButton = "")
+                    AppConfig.DEFAULT_PRESET_COOKIE_035_ID if preset.categoryButton == "Insta" ->
+                        preset.copy(categoryButton = "", requiresTwoFa = false)
+                    AppConfig.DEFAULT_PRESET_CREATE_030_ID if preset.categoryButton == "Insta" ->
+                        preset.copy(categoryButton = "🍪 ($0.0350)", requiresTwoFa = false)
+                    else -> preset
+                }
+            }.ifEmpty { AppConfig.defaultRatePresets() }
         }
         AppConfig(
             apiId = prefs[Keys.API_ID] ?: "",
             apiHash = prefs[Keys.API_HASH] ?: "",
             phoneNumber = prefs[Keys.PHONE_NUMBER] ?: "",
             telegramPassword = prefs[Keys.TELEGRAM_PASSWORD] ?: "",
-            targetBotUsername = prefs[Keys.TARGET_BOT_USERNAME] ?: "@Taskl1_bot",
+            sessionName = prefs[Keys.SESSION_NAME] ?: "default_session",
+            targetBotUsername = prefs[Keys.TARGET_BOT_USERNAME] ?: "@taskazk_bot",
             startCommand = prefs[Keys.START_COMMAND] ?: "/start",
-            tasksMenuButton = prefs[Keys.TASKS_MENU_BUTTON] ?: "📋 Tasks",
+            tasksMenuButton = prefs[Keys.TASKS_MENU_BUTTON] ?: "Tasks",
             startTaskButton = prefs[Keys.START_TASK_BUTTON] ?: "Start",
-            confirmRegisteredButton = prefs[Keys.CONFIRM_REGISTERED_BUTTON] ?: "Account registered",
+            confirmRegisteredButton = prefs[Keys.CONFIRM_REGISTERED_BUTTON] ?: "",
             taskTwoFaKey = prefs[Keys.TASK_TWO_FA_KEY] ?: "",
             selectedPresetId = prefs[Keys.SELECTED_PRESET_ID] ?: AppConfig.DEFAULT_PRESET_NO_2FA_ID,
             ratePresets = presets,
@@ -69,13 +81,23 @@ class ConfigRepository(private val context: Context) {
         apiId: String,
         apiHash: String,
         phoneNumber: String,
-        telegramPassword: String
+        telegramPassword: String,
+        sessionName: String
     ) {
+        val safeSession = sessionName.trim().ifEmpty { "default_session" }
         context.configDataStore.edit { prefs ->
             prefs[Keys.API_ID] = apiId.trim()
             prefs[Keys.API_HASH] = apiHash.trim()
             prefs[Keys.PHONE_NUMBER] = phoneNumber.trim()
             prefs[Keys.TELEGRAM_PASSWORD] = telegramPassword
+            prefs[Keys.SESSION_NAME] = safeSession
+        }
+    }
+
+    suspend fun saveSessionName(sessionName: String) {
+        val safeSession = sessionName.trim().ifEmpty { "default_session" }
+        context.configDataStore.edit { prefs ->
+            prefs[Keys.SESSION_NAME] = safeSession
         }
     }
 
@@ -95,11 +117,11 @@ class ConfigRepository(private val context: Context) {
             if (it.isNotEmpty() && !it.startsWith("@")) "@$it" else it
         }
         context.configDataStore.edit { prefs ->
-            prefs[Keys.TARGET_BOT_USERNAME] = normalizedBot.ifEmpty { "@Taskl1_bot" }
+            prefs[Keys.TARGET_BOT_USERNAME] = normalizedBot.ifEmpty { "@taskazk_bot" }
             prefs[Keys.START_COMMAND] = startCommand.trim().ifEmpty { "/start" }
-            prefs[Keys.TASKS_MENU_BUTTON] = tasksMenuButton.trim().ifEmpty { "📋 Tasks" }
+            prefs[Keys.TASKS_MENU_BUTTON] = tasksMenuButton.trim().ifEmpty { "Tasks" }
             prefs[Keys.START_TASK_BUTTON] = startTaskButton.trim().ifEmpty { "Start" }
-            prefs[Keys.CONFIRM_REGISTERED_BUTTON] = confirmRegisteredButton.trim().ifEmpty { "Account registered" }
+            prefs[Keys.CONFIRM_REGISTERED_BUTTON] = confirmRegisteredButton.trim()
             prefs[Keys.TASK_TWO_FA_KEY] = taskTwoFaKey.trim()
             prefs[Keys.BATCH_LIMIT] = batchLimit.coerceIn(1, 500)
             prefs[Keys.BATCH_COOLDOWN_MIN] = batchCooldownMinutes.coerceIn(1, 120)

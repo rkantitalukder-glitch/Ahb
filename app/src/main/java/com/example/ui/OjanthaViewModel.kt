@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -41,12 +42,34 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
     val botState: StateFlow<BotEngineState> = engine.botState
     val checkerState: StateFlow<CheckerState> = engine.checkerState
     val telegramAuthState: StateFlow<TelegramAuthState> = telegram.authState
+    val savedSessions: StateFlow<List<String>> = telegram.savedSessions
 
     private val _selectedTab = MutableStateFlow(AppTab.DASHBOARD)
     val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
 
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastMessage = _toastMessage.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            val cfg = configRepo.configFlow.first()
+            val parsedId = cfg.apiId.trim().toIntOrNull()
+            if (
+                parsedId != null &&
+                parsedId > 0 &&
+                cfg.apiHash.isNotBlank() &&
+                telegram.hasLocalSession(cfg.sessionName)
+            ) {
+                telegram.connect(
+                    apiId = parsedId,
+                    apiHash = cfg.apiHash,
+                    phoneNumber = cfg.phoneNumber,
+                    cloudPassword = cfg.telegramPassword,
+                    sessionName = cfg.sessionName
+                )
+            }
+        }
+    }
 
     fun selectTab(tab: AppTab) {
         _selectedTab.value = tab
@@ -139,21 +162,43 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
         apiId: String,
         apiHash: String,
         phoneNumber: String,
-        cloudPassword: String
+        cloudPassword: String,
+        sessionName: String
     ) {
         val parsedId = apiId.trim().toIntOrNull()
         if (parsedId == null || parsedId <= 0 || apiHash.trim().isEmpty()) {
             emitToast("Enter valid Telegram API ID & API Hash")
             return
         }
-        if (phoneNumber.trim().isEmpty()) {
-            emitToast("Enter phone number with country code (e.g. +880...)")
+        val safeSession = sessionName.trim().ifEmpty { "default_session" }
+        val hasSavedSession = telegram.hasLocalSession(safeSession)
+        if (!hasSavedSession && phoneNumber.trim().isEmpty()) {
+            emitToast("Enter phone number for first-time login (or choose a saved session)")
             return
         }
         viewModelScope.launch {
-            configRepo.saveTelegramCredentials(apiId, apiHash, phoneNumber, cloudPassword)
-            telegram.connect(parsedId, apiHash.trim(), phoneNumber.trim(), cloudPassword)
+            configRepo.saveTelegramCredentials(apiId, apiHash, phoneNumber, cloudPassword, safeSession)
+            telegram.connect(parsedId, apiHash.trim(), phoneNumber.trim(), cloudPassword, safeSession)
         }
+    }
+
+    fun switchToSavedSession(sessionName: String) {
+        val cfg = config.value
+        val parsedId = cfg.apiId.trim().toIntOrNull()
+        if (parsedId == null || parsedId <= 0 || cfg.apiHash.isBlank()) {
+            emitToast("Enter API ID & API Hash first, then tap session")
+            return
+        }
+        viewModelScope.launch {
+            configRepo.saveSessionName(sessionName)
+            telegram.connect(parsedId, cfg.apiHash, cfg.phoneNumber, cfg.telegramPassword, sessionName)
+            emitToast("Resuming session: $sessionName")
+        }
+    }
+
+    fun deleteSavedSession(sessionName: String) {
+        telegram.deleteSavedSession(sessionName)
+        emitToast("Deleted saved session: $sessionName")
     }
 
     fun submitTelegramCode(code: String) {

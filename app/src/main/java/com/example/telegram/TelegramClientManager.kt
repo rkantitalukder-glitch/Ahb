@@ -22,49 +22,113 @@ import java.io.File
 class TelegramClientManager(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val sessionsRootDir = File(context.filesDir, "tdlib_sessions").apply { mkdirs() }
+
+    private data class ConnectParams(
+        val apiId: Int,
+        val apiHash: String,
+        val phone: String,
+        val password: String,
+        val sessionName: String
+    )
 
     private var client: Client? = null
     private var currentApiId: Int = 0
     private var currentApiHash: String = ""
     private var pendingPhone: String = ""
     private var pendingPassword: String = ""
+    private var currentSessionName: String = "default_session"
+    private var pendingSwitch: ConnectParams? = null
 
     private val _authState = MutableStateFlow<TelegramAuthState>(TelegramAuthState.Disconnected)
     val authState: StateFlow<TelegramAuthState> = _authState.asStateFlow()
 
+    private val _savedSessions = MutableStateFlow<List<String>>(emptyList())
+    val savedSessions: StateFlow<List<String>> = _savedSessions.asStateFlow()
+
     private val _incomingMessages = MutableSharedFlow<TdApi.Message>(extraBufferCapacity = 64)
     val incomingMessages = _incomingMessages.asSharedFlow()
+
+    init {
+        refreshSavedSessions()
+    }
+
+    fun sanitizeSessionName(raw: String): String {
+        return raw.trim()
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .ifEmpty { "default_session" }
+    }
+
+    fun hasLocalSession(sessionName: String): Boolean {
+        val safe = sanitizeSessionName(sessionName)
+        val dir = File(sessionsRootDir, safe)
+        return dir.exists() && File(dir, "td.binlog").exists()
+    }
+
+    fun refreshSavedSessions() {
+        val list = sessionsRootDir.listFiles()
+            ?.filter { it.isDirectory && File(it, "td.binlog").exists() }
+            ?.map { it.name }
+            ?.sorted()
+            .orEmpty()
+        _savedSessions.value = list
+    }
+
+    fun deleteSavedSession(sessionName: String) {
+        val safe = sanitizeSessionName(sessionName)
+        if (client != null && currentSessionName == safe) {
+            logout()
+        }
+        File(sessionsRootDir, safe).deleteRecursively()
+        refreshSavedSessions()
+    }
 
     @Synchronized
     fun connect(
         apiId: Int,
         apiHash: String,
         phoneNumber: String,
-        cloudPassword: String = ""
+        cloudPassword: String = "",
+        sessionName: String = "default_session"
     ) {
         if (apiId <= 0 || apiHash.isBlank()) {
             _authState.value = TelegramAuthState.Error("Valid API ID and API Hash are required.")
             return
         }
 
+        val safeSession = sanitizeSessionName(sessionName)
+
+        if (client != null) {
+            val isSameSession = currentSessionName == safeSession && currentApiId == apiId
+            if (isSameSession) {
+                pendingPhone = phoneNumber.trim()
+                pendingPassword = cloudPassword
+                val current = _authState.value
+                if (current is TelegramAuthState.Ready) return
+                if (current is TelegramAuthState.WaitPhoneNumber && pendingPhone.isNotBlank()) {
+                    submitPhoneNumber(pendingPhone)
+                    return
+                }
+                if (current is TelegramAuthState.WaitPassword && pendingPassword.isNotBlank()) {
+                    submitPassword(pendingPassword)
+                    return
+                }
+                return
+            } else {
+                // Switching to a different SESSION_NAME -> close current client and re-open cleanly
+                pendingSwitch = ConnectParams(apiId, apiHash.trim(), phoneNumber.trim(), cloudPassword, safeSession)
+                _authState.value = TelegramAuthState.Initializing
+                client?.send(TdApi.Close(), null)
+                return
+            }
+        }
+
         currentApiId = apiId
         currentApiHash = apiHash.trim()
         pendingPhone = phoneNumber.trim()
         pendingPassword = cloudPassword
-
-        if (client != null) {
-            val current = _authState.value
-            if (current is TelegramAuthState.Ready) return
-            if (current is TelegramAuthState.WaitPhoneNumber && pendingPhone.isNotBlank()) {
-                submitPhoneNumber(pendingPhone)
-                return
-            }
-            if (current is TelegramAuthState.WaitPassword && pendingPassword.isNotBlank()) {
-                submitPassword(pendingPassword)
-                return
-            }
-            return
-        }
+        currentSessionName = safeSession
+        pendingSwitch = null
 
         _authState.value = TelegramAuthState.Initializing
 
@@ -78,7 +142,6 @@ class TelegramClientManager(private val context: Context) {
                     _authState.value = TelegramAuthState.Error(e?.message ?: "TDLib runtime error")
                 }
             )
-            // Trigger verbosity setup cleanly
             client?.send(TdApi.SetLogVerbosityLevel(1), null)
         } catch (t: Throwable) {
             client = null
@@ -102,7 +165,7 @@ class TelegramClientManager(private val context: Context) {
     private fun handleAuthUpdate(state: TdApi.AuthorizationState) {
         when (state) {
             is TdApi.AuthorizationStateWaitTdlibParameters -> {
-                val tdDir = File(context.filesDir, "tdlib").apply { mkdirs() }
+                val tdDir = File(sessionsRootDir, currentSessionName).apply { mkdirs() }
                 val filesDir = File(tdDir, "files").apply { mkdirs() }
                 val params = TdApi.SetTdlibParameters().apply {
                     useTestDc = false
@@ -146,6 +209,7 @@ class TelegramClientManager(private val context: Context) {
             }
 
             is TdApi.AuthorizationStateReady -> {
+                refreshSavedSessions()
                 fetchCurrentUser()
             }
 
@@ -155,7 +219,14 @@ class TelegramClientManager(private val context: Context) {
 
             is TdApi.AuthorizationStateClosed -> {
                 client = null
-                _authState.value = TelegramAuthState.Disconnected
+                refreshSavedSessions()
+                val next = pendingSwitch
+                if (next != null) {
+                    pendingSwitch = null
+                    connect(next.apiId, next.apiHash, next.phone, next.password, next.sessionName)
+                } else {
+                    _authState.value = TelegramAuthState.Disconnected
+                }
             }
         }
     }
@@ -201,7 +272,10 @@ class TelegramClientManager(private val context: Context) {
     }
 
     fun logout() {
+        val activeSession = currentSessionName
         client?.send(TdApi.LogOut()) {
+            File(sessionsRootDir, activeSession).deleteRecursively()
+            refreshSavedSessions()
             _authState.value = TelegramAuthState.Disconnected
         }
     }
@@ -286,7 +360,7 @@ class TelegramClientManager(private val context: Context) {
         return sendRequest(req)
     }
 
-    suspend fun getRecentMessages(chatId: Long, limit: Int = 5): List<TdApi.Message> {
+    suspend fun getRecentMessages(chatId: Long, limit: Int = 8): List<TdApi.Message> {
         val req = TdApi.GetChatHistory().apply {
             this.chatId = chatId
             this.fromMessageId = 0L
@@ -298,42 +372,101 @@ class TelegramClientManager(private val context: Context) {
         return res.getOrNull()?.messages?.toList().orEmpty()
     }
 
-    suspend fun clickButtonMatching(chatId: Long, textToMatch: String): Boolean {
+    suspend fun getLatestIncomingMessageId(chatId: Long): Long {
+        val msgs = getRecentMessages(chatId, limit = 5)
+        return msgs.filter { !it.isOutgoing }.maxOfOrNull { it.id } ?: 0L
+    }
+
+    private suspend fun getActiveReplyMarkupMessage(chatId: Long): TdApi.Message? {
+        val chatRes = sendRequest(TdApi.GetChat().apply { this.chatId = chatId })
+        val replyMsgId = chatRes.getOrNull()?.replyMarkupMessageId ?: 0L
+        if (replyMsgId == 0L) return null
+        return sendRequest(TdApi.GetMessage().apply {
+            this.chatId = chatId
+            this.messageId = replyMsgId
+        }).getOrNull()
+    }
+
+    suspend fun hasButtonMatching(chatId: Long, textToMatch: String): Boolean {
         val needle = textToMatch.trim()
         if (needle.isEmpty()) return false
-        val messages = getRecentMessages(chatId, limit = 6)
-
-        for (msg in messages) {
-            val markup = msg.replyMarkup ?: continue
-            when (markup) {
+        val candidates = buildList {
+            getActiveReplyMarkupMessage(chatId)?.let { add(it) }
+            addAll(getRecentMessages(chatId, limit = 6))
+        }
+        for (msg in candidates) {
+            when (val markup = msg.replyMarkup) {
                 is TdApi.ReplyMarkupInlineKeyboard -> {
-                    for (row in markup.rows) {
-                        for (btn in row) {
-                            if (btn.text.contains(needle, ignoreCase = true)) {
-                                val type = btn.type
-                                if (type is TdApi.InlineKeyboardButtonTypeCallback) {
-                                    val payload = TdApi.CallbackQueryPayloadData().apply {
-                                        data = type.data
+                    if (markup.rows.any { row -> row.any { it.text.contains(needle, ignoreCase = true) } }) {
+                        return true
+                    }
+                }
+                is TdApi.ReplyMarkupShowKeyboard -> {
+                    if (markup.rows.any { row -> row.any { it.text.contains(needle, ignoreCase = true) } }) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    suspend fun clickButtonMatching(
+        chatId: Long,
+        textToMatch: String,
+        minMessageId: Long = 0L
+    ): Boolean {
+        val needle = textToMatch.trim()
+        if (needle.isEmpty()) return false
+
+        val recent = getRecentMessages(chatId, limit = 8)
+            .filter { !it.isOutgoing && it.id >= minMessageId }
+        val activeMarkupMsg = getActiveReplyMarkupMessage(chatId)
+            ?.takeIf { it.id >= minMessageId }
+
+        val candidates = buildList {
+            if (activeMarkupMsg != null) add(activeMarkupMsg)
+            addAll(recent)
+        }
+
+        // Prefer exact match first, then substring match
+        for (exactOnly in listOf(true, false)) {
+            for (msg in candidates) {
+                val markup = msg.replyMarkup ?: continue
+                when (markup) {
+                    is TdApi.ReplyMarkupInlineKeyboard -> {
+                        for (row in markup.rows) {
+                            for (btn in row) {
+                                val matched = if (exactOnly) btn.text.equals(needle, ignoreCase = true)
+                                else btn.text.contains(needle, ignoreCase = true)
+                                if (matched) {
+                                    val type = btn.type
+                                    if (type is TdApi.InlineKeyboardButtonTypeCallback) {
+                                        val payload = TdApi.CallbackQueryPayloadData().apply {
+                                            data = type.data
+                                        }
+                                        val cb = TdApi.GetCallbackQueryAnswer().apply {
+                                            this.chatId = chatId
+                                            this.messageId = msg.id
+                                            this.payload = payload
+                                        }
+                                        sendRequest(cb)
+                                        return true
                                     }
-                                    val cb = TdApi.GetCallbackQueryAnswer().apply {
-                                        this.chatId = chatId
-                                        this.messageId = msg.id
-                                        this.payload = payload
-                                    }
-                                    sendRequest(cb)
-                                    return true
                                 }
                             }
                         }
                     }
-                }
 
-                is TdApi.ReplyMarkupShowKeyboard -> {
-                    for (row in markup.rows) {
-                        for (btn in row) {
-                            if (btn.text.contains(needle, ignoreCase = true)) {
-                                sendTextMessage(chatId, btn.text)
-                                return true
+                    is TdApi.ReplyMarkupShowKeyboard -> {
+                        for (row in markup.rows) {
+                            for (btn in row) {
+                                val matched = if (exactOnly) btn.text.equals(needle, ignoreCase = true)
+                                else btn.text.contains(needle, ignoreCase = true)
+                                if (matched) {
+                                    sendTextMessage(chatId, btn.text)
+                                    return true
+                                }
                             }
                         }
                     }
@@ -343,32 +476,57 @@ class TelegramClientManager(private val context: Context) {
         return false
     }
 
+    suspend fun waitForNewBotMessages(
+        chatId: Long,
+        afterMessageId: Long,
+        keywords: List<String> = emptyList(),
+        tries: Int = 10,
+        delayMs: Long = 1200L
+    ): List<TdApi.Message> {
+        repeat(tries) {
+            val msgs = getRecentMessages(chatId, limit = 8)
+                .filter { !it.isOutgoing && it.id > afterMessageId }
+                .sortedBy { it.id }
+
+            if (msgs.isNotEmpty()) {
+                if (keywords.isEmpty()) return msgs
+                val combined = msgs.joinToString("\n") { extractMessageText(it) }
+                    .replace("`", "")
+                    .replace("'", "")
+                    .replace("\"", "")
+                if (keywords.any { kw -> combined.contains(kw, ignoreCase = true) }) {
+                    return msgs
+                }
+            }
+            delay(delayMs)
+        }
+        return emptyList()
+    }
+
     suspend fun waitForBotMessage(
         chatId: Long,
         keywords: List<String>,
+        afterMessageId: Long = 0L,
         tries: Int = 8,
         delayMs: Long = 1500L
     ): String? {
         repeat(tries) {
-            val msgs = getRecentMessages(chatId, limit = 4)
-            for (m in msgs) {
-                val rawText = extractMessageText(m)
-                if (rawText.isNotBlank()) {
-                    val cleaned = rawText
-                        .replace("`", "")
-                        .replace("'", "")
-                        .replace("\"", "")
-                    if (keywords.any { kw -> cleaned.contains(kw, ignoreCase = true) }) {
-                        return cleaned
-                    }
-                }
+            val msgs = getRecentMessages(chatId, limit = 6)
+                .filter { !it.isOutgoing && it.id > afterMessageId }
+                .sortedBy { it.id }
+            val combined = msgs.joinToString("\n") { extractMessageText(it) }
+                .replace("`", "")
+                .replace("'", "")
+                .replace("\"", "")
+            if (combined.isNotBlank() && keywords.any { kw -> combined.contains(kw, ignoreCase = true) }) {
+                return combined
             }
             delay(delayMs)
         }
         return null
     }
 
-    private fun extractMessageText(message: TdApi.Message): String {
+    fun extractMessageText(message: TdApi.Message): String {
         return when (val content = message.content) {
             is TdApi.MessageText -> content.text?.text.orEmpty()
             is TdApi.MessagePhoto -> content.caption?.text.orEmpty()

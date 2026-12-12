@@ -23,11 +23,12 @@ data class AppConfig(
     val apiHash: String = "",
     val phoneNumber: String = "",
     val telegramPassword: String = "",
-    val targetBotUsername: String = "@Taskl1_bot",
+    val sessionName: String = "default_session",
+    val targetBotUsername: String = "@taskazk_bot",
     val startCommand: String = "/start",
-    val tasksMenuButton: String = "📋 Tasks",
+    val tasksMenuButton: String = "Tasks",
     val startTaskButton: String = "Start",
-    val confirmRegisteredButton: String = "Account registered",
+    val confirmRegisteredButton: String = "",
     val taskTwoFaKey: String = "",
     val selectedPresetId: String = DEFAULT_PRESET_NO_2FA_ID,
     val ratePresets: List<TaskRatePreset> = defaultRatePresets(),
@@ -43,25 +44,35 @@ data class AppConfig(
 
     companion object {
         const val DEFAULT_PRESET_NO_2FA_ID = "preset_no_2fa_038"
+        const val DEFAULT_PRESET_WITH_2FA_048_ID = "preset_with_2fa_048"
         const val DEFAULT_PRESET_COOKIE_035_ID = "preset_cookie_0350"
         const val DEFAULT_PRESET_CREATE_030_ID = "preset_create_0300"
+        const val DEFAULT_PRESET_2FA_035_ID = "preset_2fa_0350"
 
         fun defaultRatePresets(): List<TaskRatePreset> = listOf(
             TaskRatePreset(
                 id = DEFAULT_PRESET_NO_2FA_ID,
                 label = "Create Inst (No 2FA) ($0.038)",
-                categoryButton = "Insta",
+                categoryButton = "",
                 taskButton = "Create Inst (No 2FA) ($0.038)",
                 rateUsd = 0.038,
                 requiresTwoFa = false
             ),
             TaskRatePreset(
+                id = DEFAULT_PRESET_WITH_2FA_048_ID,
+                label = "Create Inst with 2FA ($0.048)",
+                categoryButton = "",
+                taskButton = "Create Inst with 2FA ($0.048)",
+                rateUsd = 0.048,
+                requiresTwoFa = true
+            ),
+            TaskRatePreset(
                 id = DEFAULT_PRESET_COOKIE_035_ID,
                 label = "🍪 ($0.0350)",
-                categoryButton = "Insta",
+                categoryButton = "",
                 taskButton = "🍪 ($0.0350)",
                 rateUsd = 0.0350,
-                requiresTwoFa = true
+                requiresTwoFa = false
             ),
             TaskRatePreset(
                 id = DEFAULT_PRESET_CREATE_030_ID,
@@ -69,6 +80,14 @@ data class AppConfig(
                 categoryButton = "🍪 ($0.0350)",
                 taskButton = "🍪 Create Inst ($0.0300)",
                 rateUsd = 0.0300,
+                requiresTwoFa = false
+            ),
+            TaskRatePreset(
+                id = DEFAULT_PRESET_2FA_035_ID,
+                label = "Create Inst (2FA) ($0.0350)",
+                categoryButton = "",
+                taskButton = "Create Inst (2FA) ($0.0350)",
+                rateUsd = 0.0350,
                 requiresTwoFa = true
             )
         )

@@ -126,6 +126,7 @@ fun OjanthaApp(vm: OjanthaViewModel = viewModel()) {
     val checkerState by vm.checkerState.collectAsStateWithLifecycle()
     val cookieEntries by vm.cookieEntries.collectAsStateWithLifecycle()
     val telegramAuth by vm.telegramAuthState.collectAsStateWithLifecycle()
+    val savedSessions by vm.savedSessions.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -306,7 +307,10 @@ fun OjanthaApp(vm: OjanthaViewModel = viewModel()) {
                             AppTab.TELEGRAM -> TelegramScreen(
                                 config = config,
                                 authState = telegramAuth,
+                                savedSessions = savedSessions,
                                 onSaveAndConnect = vm::saveAndConnectTelegram,
+                                onSwitchSavedSession = vm::switchToSavedSession,
+                                onDeleteSavedSession = vm::deleteSavedSession,
                                 onSubmitCode = vm::submitTelegramCode,
                                 onSubmitPassword = vm::submitTelegramPassword,
                                 onLogout = vm::logoutTelegram

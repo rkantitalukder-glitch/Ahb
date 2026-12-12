@@ -94,19 +94,6 @@ fun BotStudioScreen(
     var hourlyCooldown by remember(config.hourlyZeroCooldownMinutes) { mutableStateOf(config.hourlyZeroCooldownMinutes.toString()) }
     var checkerDelay by remember(config.checkerDelayMs) { mutableStateOf(config.checkerDelayMs.toString()) }
 
-    LaunchedEffect(config) {
-        targetBot = config.targetBotUsername
-        startCmd = config.startCommand
-        tasksBtn = config.tasksMenuButton
-        startBtn = config.startTaskButton
-        confirmBtn = config.confirmRegisteredButton
-        twoFaKey = config.taskTwoFaKey
-        batchLimit = config.batchLimit.toString()
-        batchCooldown = config.batchCooldownMinutes.toString()
-        hourlyCooldown = config.hourlyZeroCooldownMinutes.toString()
-        checkerDelay = config.checkerDelayMs.toString()
-    }
-
     var editingPreset by remember { mutableStateOf<TaskRatePreset?>(null) }
     var showPresetDialog by remember { mutableStateOf(false) }
 
@@ -120,7 +107,7 @@ fun BotStudioScreen(
             GlassCard(accentGradient = true, borderColor = OjanthaColors.Violet.copy(alpha = 0.45f)) {
                 SectionHeader(
                     title = "Target Bot & Commands",
-                    subtitle = "Configure any Telegram task bot directly here",
+                    subtitle = "1-tap bot switch or enter any custom bot",
                     trailing = {
                         Icon(
                             imageVector = Icons.Rounded.SmartToy,
@@ -129,12 +116,99 @@ fun BotStudioScreen(
                         )
                     }
                 )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            targetBot = "@taskazk_bot"
+                            startCmd = "/start"
+                            tasksBtn = "Tasks"
+                            startBtn = "Start task"
+                            confirmBtn = ""
+                            onSelectPreset(AppConfig.DEFAULT_PRESET_NO_2FA_ID)
+                            onSaveBotSettings(
+                                "@taskazk_bot",
+                                "/start",
+                                "Tasks",
+                                "Start task",
+                                "",
+                                twoFaKey,
+                                batchLimit.toIntOrNull() ?: 20,
+                                batchCooldown.toIntOrNull() ?: 5,
+                                hourlyCooldown.toIntOrNull() ?: 10,
+                                checkerDelay.toLongOrNull() ?: 1200L
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("quick_profile_taskcool"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (targetBot.equals("@taskazk_bot", ignoreCase = true)) OjanthaColors.Gold
+                            else OjanthaColors.CardBorder
+                        )
+                    ) {
+                        Text(
+                            text = "TaskCool (@taskazk_bot)",
+                            color = if (targetBot.equals("@taskazk_bot", ignoreCase = true)) OjanthaColors.Gold
+                            else OjanthaColors.TextSub,
+                            maxLines = 1
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            targetBot = "@Taskl1_bot"
+                            startCmd = "/start"
+                            tasksBtn = "Tasks"
+                            startBtn = "Start"
+                            confirmBtn = ""
+                            onSelectPreset(AppConfig.DEFAULT_PRESET_CREATE_030_ID)
+                            onSaveBotSettings(
+                                "@Taskl1_bot",
+                                "/start",
+                                "Tasks",
+                                "Start",
+                                "",
+                                twoFaKey,
+                                batchLimit.toIntOrNull() ?: 20,
+                                batchCooldown.toIntOrNull() ?: 5,
+                                hourlyCooldown.toIntOrNull() ?: 10,
+                                checkerDelay.toLongOrNull() ?: 1200L
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("quick_profile_taksly"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (targetBot.equals("@Taskl1_bot", ignoreCase = true)) OjanthaColors.Gold
+                            else OjanthaColors.CardBorder
+                        )
+                    ) {
+                        Text(
+                            text = "Taksly (@Taskl1_bot)",
+                            color = if (targetBot.equals("@Taskl1_bot", ignoreCase = true)) OjanthaColors.Gold
+                            else OjanthaColors.TextSub,
+                            maxLines = 1
+                        )
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
 
                 OutlinedTextField(
                     value = targetBot,
                     onValueChange = { targetBot = it },
-                    label = { Text("Target Bot Username (e.g. @Taskl1_bot)") },
+                    label = { Text("Target Bot Username (e.g. @taskazk_bot)") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
