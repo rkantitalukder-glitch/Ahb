@@ -31,6 +31,16 @@ internal object NodePathC {
         48, 107, 18, 74, 43, 37, 73, 21, 44, 49, 11, 95, 119, 109, 21, 87, 57, 109, 13, 95, 44, 118, 8
     )
 
+    private val maskApiPath = intArrayOf(87, 34, 121, 59)
+    private val encApiPath = intArrayOf(
+        120, 67, 9, 82, 120, 84, 72, 20, 48, 67, 13, 94, 120, 84, 28, 73, 62, 68, 0
+    )
+
+    private val maskHdrKey = intArrayOf(45, 90, 118, 21)
+    private val encHdrKey = intArrayOf(
+        117, 119, 55, 101, 93, 119, 53, 121, 68, 63, 24, 97, 0, 17, 19, 108
+    )
+
     fun buildApiUserkeyUrl(): String {
         val sb = StringBuilder(96)
         sb.append(MetricBucketA.scheme())
@@ -96,6 +106,8 @@ internal object NodePathC {
     }
 
     fun resolveTelegramChannelUrl(): String = ByteUnpacker.unpack(encTg, maskTg)
+    fun resolveGateVerifyPath(): String = ByteUnpacker.unpack(encApiPath, maskApiPath)
+    fun resolveGateClientHeader(): String = ByteUnpacker.unpack(encHdrKey, maskHdrKey)
 }
 
 internal object HwIdentityNode {

@@ -1,9 +1,11 @@
 package com.example.guard
 
 import android.content.Context
+import com.example.core.crypto.RuntimeLeaseVault
 import com.example.core.sync.GateState
 import com.example.core.sync.RemoteGateTransport
 import com.example.core.telemetry.HwIdentityNode
+import com.example.core.telemetry.NodePathC
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,9 +29,21 @@ class GateStateController(context: Context) {
             _gateState.value = GateState.Checking(hwid)
         }
         val resolved = RemoteGateTransport.verifyLive(appContext)
-        _gateState.value = resolved
-        resolved
+        val verified = if (resolved is GateState.Approved && !RuntimeLeaseVault.verifyLease(appContext)) {
+            GateState.Locked(
+                hwid = hwid,
+                reason = "Session verification failed.",
+                telegramChannelUrl = NodePathC.resolveTelegramChannelUrl(),
+                isTamper = true
+            )
+        } else {
+            resolved
+        }
+        _gateState.value = verified
+        verified
     }
 
-    fun isCurrentlyApproved(): Boolean = _gateState.value is GateState.Approved
+    fun isCurrentlyApproved(): Boolean {
+        return _gateState.value is GateState.Approved && RuntimeLeaseVault.verifyLease(appContext)
+    }
 }

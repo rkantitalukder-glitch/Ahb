@@ -1,5 +1,7 @@
 package com.example.engine
 
+import android.content.Context
+import com.example.core.crypto.RuntimeLeaseVault
 import com.example.data.CookieVaultRepository
 import com.example.model.AppConfig
 import com.example.model.BotEngineState
@@ -36,6 +38,7 @@ data class BotTaskPayload(
 )
 
 class BotAutomationEngine(
+    private val appContext: Context,
     private val telegram: TelegramClientManager,
     private val vault: CookieVaultRepository
 ) {
@@ -101,6 +104,10 @@ class BotAutomationEngine(
 
     fun startBot(config: AppConfig) {
         if (botJob?.isActive == true) return
+        if (!RuntimeLeaseVault.verifyLease(appContext)) {
+            addBotLog(LogLevel.ERR, "Access session expired or invalid.")
+            return
+        }
 
         if (telegram.authState.value !is TelegramAuthState.Ready) {
             addBotLog(LogLevel.ERR, "Telegram session not connected. Connect in Telegram tab first.")
@@ -140,6 +147,10 @@ class BotAutomationEngine(
                 addBotLog(LogLevel.OK, "Resolved ${config.targetBotUsername} (ID: $chatId)")
 
                 while (isActive) {
+                    if (!RuntimeLeaseVault.verifyLease(appContext)) {
+                        addBotLog(LogLevel.ERR, "Session verification revoked. Engine halted.")
+                        break
+                    }
                     val stateSnap = _botState.value
                     if (stateSnap.okCount >= config.batchLimit) {
                         val cooldownSec = config.batchCooldownMinutes * 60
@@ -551,6 +562,15 @@ class BotAutomationEngine(
     // ═══════════════════════════════════════════════════════════════════
     fun startLiveCheck(config: AppConfig) {
         if (checkerJob?.isActive == true) return
+        if (!RuntimeLeaseVault.verifyLease(appContext)) {
+            _checkerState.value = CheckerState(
+                isChecking = false,
+                results = listOf(
+                    LogEntry(timestamp = nowTs(), level = LogLevel.ERR, message = "Access session expired or invalid.")
+                )
+            )
+            return
+        }
         val queue = vault.getQueueCookies()
         if (queue.isEmpty()) {
             _checkerState.value = CheckerState(
@@ -574,7 +594,7 @@ class BotAutomationEngine(
             )
 
             for (entry in queue) {
-                if (!isActive) break
+                if (!isActive || !RuntimeLeaseVault.verifyLease(appContext)) break
                 val sid = InstagramApiClient.extractSessionId(entry.rawCookie)
                 if (sid.length < 10 || !InstagramApiClient.validateSessionId(sid)) {
                     vault.moveCookie(entry.rawCookie, CookieBucket.QUEUE, CookieBucket.DEAD, note = "Invalid format")
@@ -660,6 +680,10 @@ class BotAutomationEngine(
         config: AppConfig
     ) {
         if (profileJob?.isActive == true) return
+        if (!RuntimeLeaseVault.verifyLease(appContext)) {
+            addProfileLog(LogLevel.ERR, "Access session expired or invalid.")
+            return
+        }
 
         val firstNames = rawFirstNames.lineSequence()
             .map { it.trim() }
@@ -718,7 +742,7 @@ class BotAutomationEngine(
 
             try {
                 for (i in 0 until totalTargets) {
-                    if (!isActive) break
+                    if (!isActive || !RuntimeLeaseVault.verifyLease(appContext)) break
 
                     val desiredFirst = firstNames.getOrNull(i) ?: firstNames.lastOrNull()
                     val desiredUser = usernames.getOrNull(i) ?: usernames.lastOrNull()

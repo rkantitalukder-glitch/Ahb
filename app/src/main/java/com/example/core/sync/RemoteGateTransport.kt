@@ -3,6 +3,7 @@ package com.example.core.sync
 import android.content.Context
 import android.util.Base64
 import com.example.BuildConfig
+import com.example.core.crypto.RuntimeLeaseVault
 import com.example.core.metrics.MetricBucketA
 import com.example.core.telemetry.HwIdentityNode
 import com.example.core.telemetry.NodePathC
@@ -73,9 +74,10 @@ internal object RemoteGateTransport {
 
         val integrity = EnvProbe.verify(context)
         if (!integrity.ok) {
+            RuntimeLeaseVault.revokeLease()
             return@withContext GateState.Locked(
                 hwid = hwid,
-                reason = integrity.reason ?: "Security integrity check failed.",
+                reason = integrity.reason ?: "Session security check failed.",
                 telegramChannelUrl = defaultTg,
                 isTamper = true
             )
@@ -83,25 +85,35 @@ internal object RemoteGateTransport {
 
         val rawBackend = BuildConfig.LICENSE_BACKEND_URL.trim()
         val backendBase = if (rawBackend.equals("UNSET", ignoreCase = true)) "" else rawBackend.trimEnd('/')
-        if (backendBase.isNotEmpty()) {
-            return@withContext verifyViaAuthenticatedBackend(
+        val resolved = if (backendBase.isNotEmpty()) {
+            verifyViaAuthenticatedBackend(
                 backendBase = backendBase,
                 hwid = hwid,
                 certSha256 = integrity.certSha256,
                 defaultTg = defaultTg
             )
+        } else {
+            verifyViaPrimaryEndpoint(hwid = hwid, defaultTg = defaultTg)
         }
 
-        // Direct split-reconstructed GitHub Contents API + Raw cache-busted fallback
+        if (resolved is GateState.Approved) {
+            RuntimeLeaseVault.grantLease(context, hwid)
+        } else {
+            RuntimeLeaseVault.revokeLease()
+        }
+        return@withContext resolved
+    }
+
+    private fun verifyViaPrimaryEndpoint(hwid: String, defaultTg: String): GateState {
         when (val upd = fetchUpdateJson(defaultTg)) {
             is UpdateOutcome.Found -> {
                 if (upd.metadata.updateEnabled) {
-                    return@withContext GateState.ForceUpdate(hwid = hwid, update = upd.metadata)
+                    return GateState.ForceUpdate(hwid = hwid, update = upd.metadata)
                 }
             }
             is UpdateOutcome.Absent -> Unit
             is UpdateOutcome.Failed -> {
-                return@withContext GateState.Locked(
+                return GateState.Locked(
                     hwid = hwid,
                     reason = upd.reason,
                     telegramChannelUrl = defaultTg
@@ -109,7 +121,7 @@ internal object RemoteGateTransport {
             }
         }
 
-        return@withContext when (val keys = fetchUserkeyText()) {
+        return when (val keys = fetchUserkeyText()) {
             is TextOutcome.Failed -> GateState.Locked(
                 hwid = hwid,
                 reason = keys.reason,
@@ -147,14 +159,14 @@ internal object RemoteGateTransport {
             }.toString()
 
             val builder = Request.Builder()
-                .url("$backendBase/api/v1/gate/verify")
+                .url("$backendBase${NodePathC.resolveGateVerifyPath()}")
                 .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .header(MetricBucketA.cacheHeaderName(), MetricBucketA.cacheHeaderVal())
 
             val rawToken = BuildConfig.LICENSE_APP_TOKEN.trim()
             val token = if (rawToken.equals("UNSET", ignoreCase = true)) "" else rawToken
             if (token.isNotEmpty()) {
-                builder.header("X-App-Client-Key", token)
+                builder.header(NodePathC.resolveGateClientHeader(), token)
             }
 
             client.newCall(builder.build()).execute().use { resp ->
@@ -162,7 +174,7 @@ internal object RemoteGateTransport {
                 if (!resp.isSuccessful || !raw.startsWith("{")) {
                     return GateState.Locked(
                         hwid = hwid,
-                        reason = "License server verification failed (HTTP ${resp.code}).",
+                        reason = "Server verification failed (HTTP ${resp.code}).",
                         telegramChannelUrl = defaultTg
                     )
                 }
@@ -195,7 +207,7 @@ internal object RemoteGateTransport {
         } catch (_: Exception) {
             GateState.Locked(
                 hwid = hwid,
-                reason = "Cannot reach license verification server. Check internet connection.",
+                reason = "Cannot reach verification server. Check internet connection.",
                 telegramChannelUrl = defaultTg
             )
         }
@@ -250,18 +262,18 @@ internal object RemoteGateTransport {
                         if (raw.startsWith("{")) {
                             UpdateOutcome.Found(parseUpdateJsonObject(JSONObject(raw), defaultTg))
                         } else {
-                            UpdateOutcome.Failed("Invalid update manifest format.")
+                            UpdateOutcome.Failed("Invalid server payload.")
                         }
                     }
                     404 -> UpdateOutcome.Absent
                     401, 403 -> UpdateOutcome.Failed(
-                        "Private repository requires authenticated backend server."
+                        "Server authentication required (HTTP ${resp.code})."
                     )
-                    else -> UpdateOutcome.Failed("Update check failed (HTTP ${resp.code}).")
+                    else -> UpdateOutcome.Failed("Verification unavailable (HTTP ${resp.code}).")
                 }
             }
         } catch (_: Exception) {
-            UpdateOutcome.Failed("Offline: Live license & update verification required.")
+            UpdateOutcome.Failed("Offline: Live verification required.")
         }
     }
 
@@ -270,7 +282,6 @@ internal object RemoteGateTransport {
         val cacheVal = MetricBucketA.cacheHeaderVal()
         val acceptVal = MetricBucketA.acceptHeaderVal()
 
-        // 1. GitHub Contents API
         try {
             val apiReq = Request.Builder()
                 .url(NodePathC.buildApiUserkeyUrl())
@@ -291,7 +302,6 @@ internal object RemoteGateTransport {
         } catch (_: Exception) {
         }
 
-        // 2. Raw fallback with cache-busting & no-cache
         return try {
             val rawReq = Request.Builder()
                 .url(NodePathC.buildRawUserkeyUrl(System.currentTimeMillis()))
@@ -303,9 +313,9 @@ internal object RemoteGateTransport {
                 when (resp.code) {
                     200 -> TextOutcome.Ok(resp.body?.string().orEmpty())
                     401, 403, 404 -> TextOutcome.Failed(
-                        "License check denied (HTTP ${resp.code}). Configure backend for private repo."
+                        "Access verification denied (HTTP ${resp.code})."
                     )
-                    else -> TextOutcome.Failed("License server error (HTTP ${resp.code}).")
+                    else -> TextOutcome.Failed("Verification error (HTTP ${resp.code}).")
                 }
             }
         } catch (_: Exception) {

@@ -110,4 +110,20 @@ class ExampleRobolectricTest {
     assertTrue(meta.forceJoinTelegram)
     assertEquals("2026-12-13", meta.updatedAt)
   }
+
+  @Test
+  fun `runtime lease vault and backend xor paths enforce fail-closed behavior`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    assertEquals("/api/v1/gate/verify", NodePathC.resolveGateVerifyPath())
+    assertEquals("X-App-Client-Key", NodePathC.resolveGateClientHeader())
+
+    com.example.core.crypto.RuntimeLeaseVault.revokeLease()
+    assertFalse(com.example.core.crypto.RuntimeLeaseVault.verifyLease(context))
+
+    val hwid = HwIdentityNode.getPermanentHwid(context)
+    com.example.core.crypto.RuntimeLeaseVault.grantLease(context, hwid)
+    // In Robolectric default test APK, signing certs are absent so verifyLease fails closed cleanly
+    assertFalse(com.example.core.crypto.RuntimeLeaseVault.verifyLease(context))
+    com.example.core.crypto.RuntimeLeaseVault.revokeLease()
+  }
 }

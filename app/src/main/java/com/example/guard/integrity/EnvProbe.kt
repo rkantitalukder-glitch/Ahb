@@ -20,50 +20,79 @@ internal data class IntegrityStatus(
 )
 
 internal object EnvProbe {
-    private val maskCert = intArrayOf(94, 35, 73, 113, 24)
-    private val encCert = intArrayOf(
-        26, 27, 122, 65, 46, 29, 22, 113, 65, 92, 26, 102, 122, 67, 42, 28,
-        17, 120, 65, 45, 103, 96, 120, 72, 47, 111, 102, 122, 48, 40, 109, 16,
-        124, 52, 90, 110, 27, 122, 69, 45, 24, 16, 121, 53, 89, 106, 20, 126,
-        67, 92, 27, 26, 123, 53, 46, 29, 96, 11, 64, 89, 110, 19, 12, 68
+
+    private val mXp1 = intArrayOf(71, 29, 108, 43)
+    private val eXp1 = intArrayOf(
+        35, 120, 66, 89, 40, 127, 26, 5, 38, 115, 8, 89, 40, 116, 8, 5, 63, 109,
+        3, 88, 34, 121, 66, 115, 55, 114, 31, 78, 35, 95, 30, 66, 35, 122, 9
     )
+
+    private val mXp2 = intArrayOf(53, 88, 17, 102)
+    private val eXp2 = intArrayOf(
+        81, 61, 63, 20, 90, 58, 103, 72, 84, 54, 117, 20, 90, 49, 117, 72, 77, 40,
+        126, 21, 80, 60, 63, 62, 69, 55, 98, 3, 81, 16, 116, 10, 69, 61, 99, 21
+    )
+
+    private val mSub = intArrayOf(94, 41, 115)
+    private val eSub = intArrayOf(
+        61, 70, 30, 112, 90, 18, 43, 91, 26, 53, 7, 0, 43, 75, 0, 42, 91, 18, 42, 76, 93, 19, 122
+    )
+
+    private val mMaps = intArrayOf(82, 57, 101)
+    private val eMaps = intArrayOf(125, 73, 23, 61, 90, 74, 33, 92, 9, 52, 22, 8, 51, 73, 22)
+
+    private val mMk1 = intArrayOf(44, 99, 23)
+    private val eMk1 = intArrayOf(74, 17, 126, 72, 2)
+
+    private val mMk2 = intArrayOf(81, 30, 117)
+    private val eMk2 = intArrayOf(41, 110, 26, 34, 123, 17)
+
+    private val mMk3 = intArrayOf(67, 112, 41)
+    private val eMk3 = intArrayOf(47, 3, 89, 44, 3, 76, 39)
+
+    private val mMk4 = intArrayOf(28, 79, 98)
+    private val eMk4 = intArrayOf(121, 43, 26, 108, 32, 17, 121, 43)
+
+    private val mMk5 = intArrayOf(105, 42, 85)
+    private val eMk5 = intArrayOf(14, 75, 49, 14, 79, 33)
+
+    private val mLoop = intArrayOf(62, 109, 35)
+    private val eLoop = intArrayOf(15, 95, 20, 16, 93, 13, 14, 67, 18)
 
     fun verify(context: Context): IntegrityStatus {
         val certSha = readApkSigningSha256(context)
 
         if (Debug.isDebuggerConnected() || Debug.waitingForDebugger()) {
-            return IntegrityStatus(false, certSha, "Active debugger detected")
+            return IntegrityStatus(false, certSha, "Session security check failed (E-101)")
         }
 
         if (!BuildConfig.DEBUG && (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            return IntegrityStatus(false, certSha, "Tampered debuggable release binary")
+            return IntegrityStatus(false, certSha, "Session security check failed (E-102)")
         }
 
         if (hasHookingFramework()) {
-            return IntegrityStatus(false, certSha, "Instrumentation framework detected")
+            return IntegrityStatus(false, certSha, "Session security check failed (E-103)")
         }
 
         if (isFridaPortOpen()) {
-            return IntegrityStatus(false, certSha, "Hooking daemon detected")
+            return IntegrityStatus(false, certSha, "Session security check failed (E-104)")
         }
 
         if (certSha.isBlank()) {
-            return IntegrityStatus(false, certSha, "Missing APK signing certificate")
+            return IntegrityStatus(false, certSha, "Session security check failed (E-105)")
         }
 
-        val allowedHashes = buildSet {
-            add(ByteUnpacker.unpack(encCert, maskCert).uppercase(Locale.US))
-            val envPin = BuildConfig.EXPECTED_CERT_SHA256.trim()
-            if (envPin.isNotEmpty() && !envPin.equals("UNSET", ignoreCase = true)) {
-                envPin.split(',').forEach { part ->
-                    val cleaned = part.replace(":", "").trim().uppercase(Locale.US)
-                    if (cleaned.isNotEmpty()) add(cleaned)
-                }
+        val envPin = BuildConfig.EXPECTED_CERT_SHA256.trim()
+        if (envPin.isNotEmpty() && !envPin.equals("UNSET", ignoreCase = true)) {
+            val allowedHashes = envPin
+                .split(',')
+                .map { it.replace(":", "").trim().uppercase(Locale.US) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+
+            if (allowedHashes.isNotEmpty() && !allowedHashes.contains(certSha.uppercase(Locale.US))) {
+                return IntegrityStatus(false, certSha, "APK signature verification failed")
             }
-        }
-
-        if (!allowedHashes.contains(certSha.uppercase(Locale.US))) {
-            return IntegrityStatus(false, certSha, "APK signature verification failed")
         }
 
         return IntegrityStatus(true, certSha, null)
@@ -100,9 +129,9 @@ internal object EnvProbe {
 
     private fun hasHookingFramework(): Boolean {
         val suspectClasses = listOf(
-            "de.robv.android.xposed.XposedBridge",
-            "de.robv.android.xposed.XposedHelpers",
-            "com.saurik.substrate.MS"
+            ByteUnpacker.unpack(eXp1, mXp1),
+            ByteUnpacker.unpack(eXp2, mXp2),
+            ByteUnpacker.unpack(eSub, mSub)
         )
         for (cls in suspectClasses) {
             try {
@@ -112,19 +141,27 @@ internal object EnvProbe {
             }
         }
 
+        val markers = listOf(
+            ByteUnpacker.unpack(eMk1, mMk1),
+            ByteUnpacker.unpack(eMk2, mMk2),
+            ByteUnpacker.unpack(eMk3, mMk3),
+            ByteUnpacker.unpack(eMk4, mMk4),
+            ByteUnpacker.unpack(eMk5, mMk5)
+        )
+
         val stackHit = Thread.currentThread().stackTrace.any { frame ->
             val name = frame.className.lowercase(Locale.US)
-            "xposed" in name || "lsposed" in name || "edxposed" in name || "frida" in name
+            markers.any { it in name }
         }
         if (stackHit) return true
 
         val mapsHit = runCatching {
-            val maps = File("/proc/self/maps")
+            val maps = File(ByteUnpacker.unpack(eMaps, mMaps))
             if (!maps.exists()) false
             else maps.useLines { seq ->
                 seq.any { line ->
                     val low = line.lowercase(Locale.US)
-                    "frida" in low || "xposed" in low || "lsposed" in low || "edxposed" in low || "gadget" in low
+                    markers.any { it in low }
                 }
             }
         }.getOrDefault(false)
@@ -133,11 +170,12 @@ internal object EnvProbe {
     }
 
     private fun isFridaPortOpen(): Boolean {
+        val host = ByteUnpacker.unpack(eLoop, mLoop)
         val ports = intArrayOf(27042, 27043)
         for (port in ports) {
             val open = runCatching {
                 Socket().use { sock ->
-                    sock.connect(InetSocketAddress("127.0.0.1", port), 50)
+                    sock.connect(InetSocketAddress(host, port), 50)
                     true
                 }
             }.getOrDefault(false)
