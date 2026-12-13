@@ -7,6 +7,7 @@ import com.example.model.CheckerState
 import com.example.model.CookieBucket
 import com.example.model.LogEntry
 import com.example.model.LogLevel
+import com.example.model.ProfileChangerState
 import com.example.model.TelegramAuthState
 import com.example.network.IgEditResult
 import com.example.network.IgInfoResult
@@ -41,14 +42,48 @@ class BotAutomationEngine(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var botJob: Job? = null
     private var checkerJob: Job? = null
-
-    private val _botState = MutableStateFlow(BotEngineState())
-    val botState: StateFlow<BotEngineState> = _botState.asStateFlow()
-
-    private val _checkerState = MutableStateFlow(CheckerState())
-    val checkerState: StateFlow<CheckerState> = _checkerState.asStateFlow()
+    private var profileJob: Job? = null
 
     private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
+
+    private val _botState = MutableStateFlow(
+        BotEngineState(
+            logs = listOf(
+                LogEntry(
+                    timestamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()),
+                    level = LogLevel.INFO,
+                    message = "Bot configuration saved • Nexus Engine ready"
+                )
+            )
+        )
+    )
+    val botState: StateFlow<BotEngineState> = _botState.asStateFlow()
+
+    private val _checkerState = MutableStateFlow(
+        CheckerState(
+            results = listOf(
+                LogEntry(
+                    timestamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()),
+                    level = LogLevel.INFO,
+                    message = "Live Checker ready • Tap Run to verify Queue"
+                )
+            )
+        )
+    )
+    val checkerState: StateFlow<CheckerState> = _checkerState.asStateFlow()
+
+    private val _profileChangerState = MutableStateFlow(
+        ProfileChangerState(
+            logs = listOf(
+                LogEntry(
+                    timestamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()),
+                    level = LogLevel.INFO,
+                    message = "Enter First Name & Username above • No Bot Push"
+                )
+            )
+        )
+    )
+    val profileChangerState: StateFlow<ProfileChangerState> = _profileChangerState.asStateFlow()
 
     private fun nowTs(): String = timeFormat.format(Date())
 
@@ -472,28 +507,43 @@ class BotAutomationEngine(
         val beforeCookieId = telegram.getLatestIncomingMessageId(chatId)
         safeSend(chatId, cookieOnly)
 
-        // Wait for bot reply to cookie submission
+        // Wait for bot reply to cookie submission (e.g. "Press the button to confirm registration")
         val replyMsgs = telegram.waitForNewBotMessages(
             chatId = chatId,
             afterMessageId = beforeCookieId,
-            tries = 8,
-            delayMs = 1_200L
+            tries = 10,
+            delayMs = 1_000L
         )
-        if (replyMsgs.isNotEmpty()) {
-            val replyText = replyMsgs.joinToString(" ") { telegram.extractMessageText(it) }
-                .replace("\n", " ")
-                .trim()
-            if (replyText.isNotBlank()) {
-                addBotLog(LogLevel.INFO, "Bot: ${replyText.take(65)}")
-            }
+        var lastId = replyMsgs.maxOfOrNull { it.id } ?: beforeCookieId
+        val replyText = replyMsgs.joinToString(" ") { telegram.extractMessageText(it) }
+            .replace("\n", " ")
+            .trim()
+        if (replyText.isNotBlank()) {
+            addBotLog(LogLevel.INFO, "Bot: ${replyText.take(65)}")
         }
 
-        // Only click confirm button if it is configured AND actually present on the bot's keyboard
-        val confirmBtn = config.confirmRegisteredButton.trim()
-        if (confirmBtn.isNotEmpty() && telegram.hasButtonMatching(chatId, confirmBtn)) {
-            telegram.clickButtonMatching(chatId, confirmBtn)
+        // Click Account registered button if configured or present on the bot's keyboard
+        val confirmBtn = config.confirmRegisteredButton.trim().ifEmpty { "Account registered" }
+        if (telegram.hasButtonMatching(chatId, confirmBtn)) {
+            addBotLog(LogLevel.INFO, "Clicking '$confirmBtn'...")
+            val clicked = telegram.clickButtonMatching(chatId, confirmBtn)
+            if (clicked) {
+                val finalMsgs = telegram.waitForNewBotMessages(
+                    chatId = chatId,
+                    afterMessageId = lastId,
+                    keywords = listOf("Your report has been", "received", "wait", "approved", "submitted"),
+                    tries = 12,
+                    delayMs = 1_000L
+                )
+                val finalText = finalMsgs.joinToString(" ") { telegram.extractMessageText(it) }
+                    .replace("\n", " ")
+                    .trim()
+                if (finalText.isNotBlank()) {
+                    addBotLog(LogLevel.OK, "Bot: ${finalText.take(65)}")
+                }
+            }
         }
-        addBotLog(LogLevel.OK, "Task submitted on ${config.targetBotUsername}!")
+        addBotLog(LogLevel.OK, "Task registered on ${config.targetBotUsername}!")
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -583,6 +633,289 @@ class BotAutomationEngine(
                 errorCount = s.errorCount + if (isErr) 1 else 0,
                 results = (s.results + log).takeLast(150)
             )
+        }
+    }
+
+    fun clearCheckerLogs() {
+        _checkerState.update { it.copy(results = emptyList()) }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    //  STANDALONE NAME & USERNAME CHANGER (NO BOT AUTO-PUSH)
+    // ═══════════════════════════════════════════════════════════════════
+    private fun addProfileLog(level: LogLevel, message: String) {
+        val log = LogEntry(timestamp = nowTs(), level = level, message = message)
+        _profileChangerState.update { s ->
+            s.copy(logs = (s.logs + log).takeLast(150))
+        }
+    }
+
+    fun clearProfileChangerLogs() {
+        _profileChangerState.update { it.copy(logs = emptyList()) }
+    }
+
+    fun startProfileChanger(
+        rawFirstNames: String,
+        rawUsernames: String,
+        config: AppConfig
+    ) {
+        if (profileJob?.isActive == true) return
+
+        val firstNames = rawFirstNames.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        val usernames = rawUsernames.lineSequence()
+            .map { it.trim().removePrefix("@") }
+            .filter { it.isNotEmpty() }
+            .toList()
+
+        if (firstNames.isEmpty() && usernames.isEmpty()) {
+            _profileChangerState.update {
+                it.copy(
+                    logs = (it.logs + LogEntry(
+                        timestamp = nowTs(),
+                        level = LogLevel.WARN,
+                        message = "Enter at least a First Name or Username first."
+                    )).takeLast(150)
+                )
+            }
+            return
+        }
+
+        val initialQueue = vault.getQueueCookies()
+        if (initialQueue.isEmpty()) {
+            _profileChangerState.update {
+                it.copy(
+                    logs = (it.logs + LogEntry(
+                        timestamp = nowTs(),
+                        level = LogLevel.WARN,
+                        message = "Queue is empty. Paste cookies in Cookies tab."
+                    )).takeLast(150)
+                )
+            }
+            return
+        }
+
+        val totalTargets = maxOf(firstNames.size, usernames.size)
+
+        profileJob = scope.launch {
+            _profileChangerState.update {
+                it.copy(
+                    isRunning = true,
+                    currentAction = "Starting...",
+                    totalTargets = totalTargets,
+                    processedCount = 0,
+                    updatedCount = 0,
+                    skippedCount = 0,
+                    failedCount = 0
+                )
+            }
+            addProfileLog(
+                LogLevel.INFO,
+                "Name & Username Changer active • $totalTargets target(s) • No Bot Push"
+            )
+
+            try {
+                for (i in 0 until totalTargets) {
+                    if (!isActive) break
+
+                    val desiredFirst = firstNames.getOrNull(i) ?: firstNames.lastOrNull()
+                    val desiredUser = usernames.getOrNull(i) ?: usernames.lastOrNull()
+
+                    if ((desiredFirst?.length ?: 0) > 30 || (desiredUser?.length ?: 0) > 30) {
+                        addProfileLog(LogLevel.WARN, "Target #${i + 1} >30 chars — skipped")
+                        _profileChangerState.update {
+                            it.copy(
+                                skippedCount = it.skippedCount + 1,
+                                processedCount = it.processedCount + 1
+                            )
+                        }
+                        continue
+                    }
+
+                    var cookies = vault.getQueueCookies()
+                    if (cookies.isEmpty()) {
+                        val promoted = vault.promoteLiveToQueue()
+                        if (promoted > 0) {
+                            addProfileLog(LogLevel.INFO, "Loaded $promoted live cookies into queue.")
+                            cookies = vault.getQueueCookies()
+                        }
+                    }
+                    if (cookies.isEmpty()) {
+                        addProfileLog(LogLevel.WARN, "No more cookies in Queue. Stopping.")
+                        break
+                    }
+
+                    var targetHandled = false
+                    for (cookieEntry in cookies) {
+                        if (!isActive) break
+                        val cookieLine = cookieEntry.rawCookie
+                        val sid = InstagramApiClient.extractSessionId(cookieLine)
+                        if (sid.length < 10 || !InstagramApiClient.validateSessionId(sid)) {
+                            addProfileLog(LogLevel.ERR, "Invalid sessionid (${cookieEntry.userId}) → Dead")
+                            vault.moveCookie(cookieLine, CookieBucket.QUEUE, CookieBucket.DEAD, note = "Invalid format")
+                            _profileChangerState.update { it.copy(failedCount = it.failedCount + 1) }
+                            continue
+                        }
+
+                        _profileChangerState.update {
+                            it.copy(currentAction = "Checking ${cookieEntry.userId}...")
+                        }
+
+                        when (val info = InstagramApiClient.getInfo(sid, cookieLine)) {
+                            is IgInfoResult.Failure -> {
+                                if (info.isNetworkError) {
+                                    addProfileLog(LogLevel.WARN, "Network err (${cookieEntry.userId}): ${info.message.take(28)}")
+                                    continue
+                                } else {
+                                    addProfileLog(LogLevel.ERR, "Login failed (${cookieEntry.userId}) → Login✘")
+                                    vault.moveCookie(
+                                        cookieLine,
+                                        CookieBucket.QUEUE,
+                                        CookieBucket.LOGIN_FAILED,
+                                        note = info.message
+                                    )
+                                    _profileChangerState.update { it.copy(failedCount = it.failedCount + 1) }
+                                    continue
+                                }
+                            }
+
+                            is IgInfoResult.Success -> {
+                                val finalFirst = desiredFirst ?: info.firstName
+                                val finalUser = desiredUser ?: info.username
+
+                                _profileChangerState.update {
+                                    it.copy(currentAction = "Updating @${info.username}...")
+                                }
+                                addProfileLog(
+                                    LogLevel.INFO,
+                                    "@${info.username} → $finalFirst (@$finalUser)"
+                                )
+
+                                when (
+                                    val editRes = InstagramApiClient.changeProfile(
+                                        sessionId = sid,
+                                        info = info,
+                                        newUsername = finalUser,
+                                        newFirstName = finalFirst,
+                                        fullCookie = cookieLine
+                                    )
+                                ) {
+                                    is IgEditResult.Success -> {
+                                        addProfileLog(
+                                            LogLevel.OK,
+                                            "Updated ✔ $finalFirst (@$finalUser)"
+                                        )
+                                        vault.moveCookie(
+                                            rawCookie = cookieLine,
+                                            fromBucket = CookieBucket.QUEUE,
+                                            toBucket = CookieBucket.USED,
+                                            username = finalUser,
+                                            note = "Name/User Changed"
+                                        )
+                                        _profileChangerState.update {
+                                            it.copy(
+                                                updatedCount = it.updatedCount + 1,
+                                                processedCount = it.processedCount + 1
+                                            )
+                                        }
+                                        targetHandled = true
+                                    }
+
+                                    is IgEditResult.Failure -> {
+                                        val err = editRes.message.lowercase()
+                                        when {
+                                            "username isn't available" in err -> {
+                                                addProfileLog(
+                                                    LogLevel.WARN,
+                                                    "@$finalUser unavailable — skipping target"
+                                                )
+                                                _profileChangerState.update {
+                                                    it.copy(
+                                                        skippedCount = it.skippedCount + 1,
+                                                        processedCount = it.processedCount + 1
+                                                    )
+                                                }
+                                                targetHandled = true
+                                            }
+
+                                            "14 days" in err -> {
+                                                addProfileLog(
+                                                    LogLevel.WARN,
+                                                    "@${info.username}: 14d limit → Used"
+                                                )
+                                                vault.moveCookie(
+                                                    cookieLine,
+                                                    CookieBucket.QUEUE,
+                                                    CookieBucket.USED,
+                                                    username = info.username,
+                                                    note = "14d limit"
+                                                )
+                                                _profileChangerState.update {
+                                                    it.copy(failedCount = it.failedCount + 1)
+                                                }
+                                            }
+
+                                            else -> {
+                                                addProfileLog(
+                                                    LogLevel.ERR,
+                                                    "Edit failed (@${info.username}): ${err.take(36)}"
+                                                )
+                                                vault.moveCookie(
+                                                    cookieLine,
+                                                    CookieBucket.QUEUE,
+                                                    CookieBucket.DEAD,
+                                                    username = info.username,
+                                                    note = editRes.message
+                                                )
+                                                _profileChangerState.update {
+                                                    it.copy(failedCount = it.failedCount + 1)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (targetHandled) break
+                    }
+
+                    if (!targetHandled && isActive) {
+                        addProfileLog(LogLevel.ERR, "No working cookie left for target #${i + 1}")
+                        _profileChangerState.update {
+                            it.copy(processedCount = it.processedCount + 1)
+                        }
+                    }
+
+                    if (i < totalTargets - 1 && isActive) {
+                        delay(config.checkerDelayMs.coerceAtLeast(800L))
+                    }
+                }
+
+                val doneSnap = _profileChangerState.value
+                addProfileLog(
+                    LogLevel.OK,
+                    "Finished • Updated: ${doneSnap.updatedCount}/$totalTargets (No Bot Push)"
+                )
+            } catch (_: CancellationException) {
+                addProfileLog(LogLevel.WARN, "Profile changer stopped by user.")
+            } catch (e: Exception) {
+                addProfileLog(LogLevel.ERR, "Error: ${e.message}")
+            } finally {
+                _profileChangerState.update {
+                    it.copy(isRunning = false, currentAction = "Idle")
+                }
+            }
+        }
+    }
+
+    fun stopProfileChanger() {
+        profileJob?.cancel()
+        profileJob = null
+        _profileChangerState.update {
+            it.copy(isRunning = false, currentAction = "Idle")
         }
     }
 }

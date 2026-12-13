@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Ojantha"
+rootProject.name = "Ojantha Nexus"
 
 include(":app")

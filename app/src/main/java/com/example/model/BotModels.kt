@@ -9,6 +9,12 @@ enum class AppTab {
     TELEGRAM
 }
 
+enum class EngineMode(val label: String) {
+    BOT_PUSH("Bot Push"),
+    LIVE_CHECK("Live Check"),
+    PROFILE_CHANGER("Name & User")
+}
+
 data class TaskRatePreset(
     val id: String = UUID.randomUUID().toString(),
     val label: String,
@@ -28,7 +34,7 @@ data class AppConfig(
     val startCommand: String = "/start",
     val tasksMenuButton: String = "Tasks",
     val startTaskButton: String = "Start",
-    val confirmRegisteredButton: String = "",
+    val confirmRegisteredButton: String = "Account registered",
     val taskTwoFaKey: String = "",
     val selectedPresetId: String = DEFAULT_PRESET_NO_2FA_ID,
     val ratePresets: List<TaskRatePreset> = defaultRatePresets(),
@@ -150,6 +156,17 @@ data class CheckerState(
     val deadCount: Int = 0,
     val errorCount: Int = 0,
     val results: List<LogEntry> = emptyList()
+)
+
+data class ProfileChangerState(
+    val isRunning: Boolean = false,
+    val currentAction: String = "Idle",
+    val totalTargets: Int = 0,
+    val processedCount: Int = 0,
+    val updatedCount: Int = 0,
+    val skippedCount: Int = 0,
+    val failedCount: Int = 0,
+    val logs: List<LogEntry> = emptyList()
 )
 
 sealed interface TelegramAuthState {

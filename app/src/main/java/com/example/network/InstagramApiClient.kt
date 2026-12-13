@@ -12,6 +12,7 @@ import java.util.concurrent.TimeUnit
 sealed interface IgInfoResult {
     data class Success(
         val username: String,
+        val firstName: String = "",
         val email: String,
         val phoneNumber: String
     ) : IgInfoResult
@@ -88,6 +89,7 @@ object InstagramApiClient {
 
                     IgInfoResult.Success(
                         username = formData.optString("username", ""),
+                        firstName = formData.optString("first_name", ""),
                         email = formData.optString("email", ""),
                         phoneNumber = formData.optString("phone_number", "")
                     )

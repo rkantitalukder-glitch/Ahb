@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.FileDownload
@@ -67,9 +68,14 @@ import com.example.model.CheckerState
 import com.example.model.CookieBucket
 import com.example.model.CookieEntry
 import com.example.ui.components.GlassCard
+import com.example.ui.components.IosGlossyIcon
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TerminalLogRow
+import com.example.ui.components.iosSpringPress
+import com.example.ui.theme.NeonBlue
+import com.example.ui.theme.NeonGreen
+import com.example.ui.theme.NeonYellow
 import com.example.ui.theme.OjanthaColors
 
 @Composable
@@ -119,25 +125,43 @@ fun CookiesScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // 1. Inline Bulk Cookie Paste Box (Always visible — used by BOTH Auto Bot & Live Checker)
         item {
             GlassCard(
                 accentGradient = true,
-                borderColor = OjanthaColors.Gold.copy(alpha = 0.45f)
+                borderColor = NeonYellow.copy(alpha = 0.45f),
+                glowColor = NeonYellow
             ) {
-                SectionHeader(
-                    title = "Paste Bulk Cookies",
-                    subtitle = "Bot & Live Checker both use this Queue ($queueCount ready)",
-                    trailing = {
-                        StatusPill(
-                            label = if (detectedCount > 0) "$detectedCount detected" else "Queue: $queueCount",
-                            color = if (detectedCount > 0) OjanthaColors.Gold else OjanthaColors.Emerald
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    IosGlossyIcon(
+                        icon = Icons.Rounded.Cookie,
+                        contentDescription = "Cookies Vault",
+                        gradientColors = listOf(NeonYellow, NeonGreen),
+                        iconTint = Color(0xFF090B10),
+                        size = 40.dp,
+                        iconSize = 22.dp
+                    )
+                    Box(modifier = Modifier.weight(1f)) {
+                        SectionHeader(
+                            title = "Paste Bulk Cookies",
+                            subtitle = "Queue: $queueCount ready",
+                            trailing = {
+                                StatusPill(
+                                    label = if (detectedCount > 0) "$detectedCount detected" else "Queue: $queueCount",
+                                    color = if (detectedCount > 0) NeonYellow else NeonGreen,
+                                    pulseDot = queueCount > 0
+                                )
+                            }
                         )
                     }
-                )
+                }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -420,13 +444,12 @@ fun CookiesScreen(
                         Surface(
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { selectedBucket = bucket }
+                                .iosSpringPress(pressedScale = 0.94f) { selectedBucket = bucket }
                                 .testTag("bucket_tab_${bucket.name.lowercase()}"),
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (active) chipColor.copy(alpha = 0.16f) else OjanthaColors.CardBg,
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (active) chipColor.copy(alpha = 0.18f) else OjanthaColors.CardBg.copy(alpha = 0.55f),
                             border = BorderStroke(
-                                1.2.dp,
+                                1.3.dp,
                                 if (active) chipColor else OjanthaColors.CardBorder
                             )
                         ) {

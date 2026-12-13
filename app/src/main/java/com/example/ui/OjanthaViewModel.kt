@@ -11,6 +11,8 @@ import com.example.model.BotEngineState
 import com.example.model.CheckerState
 import com.example.model.CookieBucket
 import com.example.model.CookieEntry
+import com.example.model.EngineMode
+import com.example.model.ProfileChangerState
 import com.example.model.TaskRatePreset
 import com.example.model.TelegramAuthState
 import com.example.service.BotAutomationService
@@ -41,11 +43,15 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
     val cookieEntries: StateFlow<List<CookieEntry>> = vaultRepo.entries
     val botState: StateFlow<BotEngineState> = engine.botState
     val checkerState: StateFlow<CheckerState> = engine.checkerState
+    val profileChangerState: StateFlow<ProfileChangerState> = engine.profileChangerState
     val telegramAuthState: StateFlow<TelegramAuthState> = telegram.authState
     val savedSessions: StateFlow<List<String>> = telegram.savedSessions
 
     private val _selectedTab = MutableStateFlow(AppTab.DASHBOARD)
     val selectedTab: StateFlow<AppTab> = _selectedTab.asStateFlow()
+
+    private val _selectedEngineMode = MutableStateFlow(EngineMode.BOT_PUSH)
+    val selectedEngineMode: StateFlow<EngineMode> = _selectedEngineMode.asStateFlow()
 
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastMessage = _toastMessage.asSharedFlow()
@@ -73,6 +79,10 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
 
     fun selectTab(tab: AppTab) {
         _selectedTab.value = tab
+    }
+
+    fun selectEngineMode(mode: EngineMode) {
+        _selectedEngineMode.value = mode
     }
 
     fun toggleBotEngine() {
@@ -289,6 +299,33 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
 
     fun stopLiveChecker() {
         engine.stopLiveCheck()
+    }
+
+    fun clearCheckerLogs() {
+        engine.clearCheckerLogs()
+    }
+
+    fun startProfileChanger(rawFirstNames: String, rawUsernames: String) {
+        if (rawFirstNames.isBlank() && rawUsernames.isBlank()) {
+            emitToast("Enter First Name or Username first")
+            return
+        }
+        if (vaultRepo.getQueueCookies().isEmpty()) {
+            emitToast("Queue is empty — paste cookies first")
+            _selectedTab.value = AppTab.COOKIES
+            return
+        }
+        engine.startProfileChanger(rawFirstNames, rawUsernames, config.value)
+        emitToast("Updating Name & Username (No Bot Push)")
+    }
+
+    fun stopProfileChanger() {
+        engine.stopProfileChanger()
+        emitToast("Profile changer stopped")
+    }
+
+    fun clearProfileChangerLogs() {
+        engine.clearProfileChangerLogs()
     }
 
     private fun emitToast(msg: String) {

@@ -1,6 +1,6 @@
 {
-  "name": "Ojantha",
-  "description": "Telegram and Instagram cookie automation suite with live validation and configurable bot rates.",
+  "name": "Ojantha Nexus",
+  "description": "Ojantha Nexus Telegram and Instagram automation suite with iOS glassmorphism UI and live cookie validation.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

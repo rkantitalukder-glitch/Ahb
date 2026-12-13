@@ -5,47 +5,47 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-private val ColorOnGold = androidx.compose.ui.graphics.Color(0xFF1E1400)
-private val ColorBorderMuted = androidx.compose.ui.graphics.Color(0xFF1A243C)
+private val ColorOnNeonYellow = Color(0xFF1A1400)
 
-private val OjanthaDarkColorScheme = darkColorScheme(
-    primary = CyberGold,
-    onPrimary = ColorOnGold,
-    primaryContainer = CyberGoldContainer,
-    onPrimaryContainer = CyberGold,
-    secondary = RoyalViolet,
-    onSecondary = ObsidianVoid,
-    secondaryContainer = RoyalVioletContainer,
-    onSecondaryContainer = RoyalViolet,
-    tertiary = EmeraldLive,
-    onTertiary = ObsidianVoid,
-    tertiaryContainer = EmeraldContainer,
-    onTertiaryContainer = EmeraldLive,
-    background = ObsidianVoid,
+private val NexusDarkColorScheme = darkColorScheme(
+    primary = NeonYellow,
+    onPrimary = ColorOnNeonYellow,
+    primaryContainer = NeonYellowGlow,
+    onPrimaryContainer = NeonYellow,
+    secondary = NeonBlue,
+    onSecondary = SpaceVoid,
+    secondaryContainer = NeonBlueGlow,
+    onSecondaryContainer = NeonBlue,
+    tertiary = NeonGreen,
+    onTertiary = SpaceVoid,
+    tertiaryContainer = NeonGreenGlow,
+    onTertiaryContainer = NeonGreen,
+    background = SpaceDark,
     onBackground = TextPrimary,
-    surface = ObsidianSurface,
+    surface = SpaceSurface,
     onSurface = TextPrimary,
-    surfaceVariant = ObsidianCard,
+    surfaceVariant = GlassTint,
     onSurfaceVariant = TextSecondary,
-    surfaceContainerLowest = ObsidianVoid,
-    surfaceContainerLow = ObsidianSurface,
-    surfaceContainer = ObsidianCard,
-    surfaceContainerHigh = ObsidianCardHigh,
-    outline = ObsidianBorder,
-    outlineVariant = ColorBorderMuted,
-    error = CrimsonError,
+    surfaceContainerLowest = SpaceVoid,
+    surfaceContainerLow = SpaceDark,
+    surfaceContainer = GlassTint,
+    surfaceContainerHigh = GlassTintHigh,
+    outline = GlassStroke,
+    outlineVariant = GlassStrokeDim,
+    error = NeonCrimson,
     onError = TextPrimary,
-    errorContainer = CrimsonContainer,
-    onErrorContainer = CrimsonError
+    errorContainer = NeonCrimsonGlow,
+    onErrorContainer = NeonCrimson
 )
 
 val OjanthaShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(30.dp)
 )
 
 @Composable
@@ -53,7 +53,7 @@ fun MyApplicationTheme(
     content: @Composable () -> Unit
 ) {
     MaterialTheme(
-        colorScheme = OjanthaDarkColorScheme,
+        colorScheme = NexusDarkColorScheme,
         typography = OjanthaTypography,
         shapes = OjanthaShapes,
         content = content

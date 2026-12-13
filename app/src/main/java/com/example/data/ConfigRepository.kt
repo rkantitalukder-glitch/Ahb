@@ -66,7 +66,7 @@ class ConfigRepository(private val context: Context) {
             startCommand = prefs[Keys.START_COMMAND] ?: "/start",
             tasksMenuButton = prefs[Keys.TASKS_MENU_BUTTON] ?: "Tasks",
             startTaskButton = prefs[Keys.START_TASK_BUTTON] ?: "Start",
-            confirmRegisteredButton = prefs[Keys.CONFIRM_REGISTERED_BUTTON] ?: "",
+            confirmRegisteredButton = prefs[Keys.CONFIRM_REGISTERED_BUTTON] ?: "Account registered",
             taskTwoFaKey = prefs[Keys.TASK_TWO_FA_KEY] ?: "",
             selectedPresetId = prefs[Keys.SELECTED_PRESET_ID] ?: AppConfig.DEFAULT_PRESET_NO_2FA_ID,
             ratePresets = presets,

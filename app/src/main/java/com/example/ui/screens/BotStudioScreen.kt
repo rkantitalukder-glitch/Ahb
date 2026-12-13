@@ -56,8 +56,13 @@ import androidx.compose.ui.unit.dp
 import com.example.model.AppConfig
 import com.example.model.TaskRatePreset
 import com.example.ui.components.GlassCard
+import com.example.ui.components.IosGlossyIcon
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
+import com.example.ui.components.iosSpringPress
+import com.example.ui.theme.NeonBlue
+import com.example.ui.theme.NeonGreen
+import com.example.ui.theme.NeonYellow
 import com.example.ui.theme.OjanthaColors
 import java.util.Locale
 import java.util.UUID
@@ -99,20 +104,27 @@ fun BotStudioScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // 1. Target Bot Username & Navigation Commands
         item {
-            GlassCard(accentGradient = true, borderColor = OjanthaColors.Violet.copy(alpha = 0.45f)) {
+            GlassCard(
+                accentGradient = true,
+                borderColor = NeonBlue.copy(alpha = 0.45f),
+                glowColor = NeonBlue
+            ) {
                 SectionHeader(
                     title = "Target Bot & Commands",
                     subtitle = "1-tap bot switch or enter any custom bot",
                     trailing = {
-                        Icon(
-                            imageVector = Icons.Rounded.SmartToy,
+                        IosGlossyIcon(
+                            icon = Icons.Rounded.SmartToy,
                             contentDescription = "Bot Studio",
-                            tint = OjanthaColors.Gold
+                            gradientColors = listOf(NeonYellow, NeonGreen),
+                            iconTint = Color(0xFF090B10),
+                            size = 38.dp,
+                            iconSize = 20.dp
                         )
                     }
                 )
@@ -168,14 +180,14 @@ fun BotStudioScreen(
                             startCmd = "/start"
                             tasksBtn = "Tasks"
                             startBtn = "Start"
-                            confirmBtn = ""
+                            confirmBtn = "Account registered"
                             onSelectPreset(AppConfig.DEFAULT_PRESET_CREATE_030_ID)
                             onSaveBotSettings(
                                 "@Taskl1_bot",
                                 "/start",
                                 "Tasks",
                                 "Start",
-                                "",
+                                "Account registered",
                                 twoFaKey,
                                 batchLimit.toIntOrNull() ?: 20,
                                 batchCooldown.toIntOrNull() ?: 5,
@@ -306,13 +318,12 @@ fun BotStudioScreen(
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onSelectPreset(preset.id) }
+                                .iosSpringPress(pressedScale = 0.97f) { onSelectPreset(preset.id) }
                                 .testTag("studio_preset_${preset.id}"),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = if (isSelected) OjanthaColors.GoldGlow else OjanthaColors.TerminalBg,
                             border = BorderStroke(
-                                1.2.dp,
+                                1.3.dp,
                                 if (isSelected) OjanthaColors.Gold else OjanthaColors.CardBorder
                             )
                         ) {

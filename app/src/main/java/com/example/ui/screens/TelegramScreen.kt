@@ -58,9 +58,14 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.model.AppConfig
 import com.example.model.TelegramAuthState
+import androidx.compose.material.icons.rounded.Send
 import com.example.ui.components.GlassCard
+import com.example.ui.components.IosGlossyIcon
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
+import com.example.ui.components.iosSpringPress
+import com.example.ui.theme.NeonBlue
+import com.example.ui.theme.NeonGreen
 import com.example.ui.theme.OjanthaColors
 
 @Composable
@@ -98,7 +103,7 @@ fun TelegramScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // 1. Live Session Status & OTP / 2FA Verification Card
@@ -115,15 +120,36 @@ fun TelegramScreen(
 
             GlassCard(
                 accentGradient = true,
-                borderColor = badgeColor.copy(alpha = 0.5f)
+                borderColor = badgeColor.copy(alpha = 0.55f),
+                glowColor = badgeColor
             ) {
-                SectionHeader(
-                    title = "Telegram MTProto Session",
-                    subtitle = "Session: ${config.sessionName}",
-                    trailing = {
-                        StatusPill(label = badgeText, color = badgeColor)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    IosGlossyIcon(
+                        icon = Icons.Rounded.Send,
+                        contentDescription = "Telegram Session",
+                        gradientColors = listOf(NeonBlue, NeonGreen),
+                        iconTint = Color(0xFF090B10),
+                        size = 40.dp,
+                        iconSize = 20.dp
+                    )
+                    androidx.compose.foundation.layout.Box(modifier = Modifier.weight(1f)) {
+                        SectionHeader(
+                            title = "Telegram MTProto",
+                            subtitle = "Session: ${config.sessionName}",
+                            trailing = {
+                                StatusPill(
+                                    label = badgeText,
+                                    color = badgeColor,
+                                    pulseDot = authState is TelegramAuthState.Ready
+                                )
+                            }
+                        )
                     }
-                )
+                }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -326,13 +352,12 @@ fun TelegramScreen(
                             Surface(
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable {
+                                    .iosSpringPress(pressedScale = 0.94f) {
                                         sessionName = saved
                                         onSwitchSavedSession(saved)
                                     }
                                     .testTag("saved_session_chip_$saved"),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 color = if (isActive) OjanthaColors.EmeraldGlow else OjanthaColors.TerminalBg,
                                 border = BorderStroke(
                                     1.2.dp,
