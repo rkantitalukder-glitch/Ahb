@@ -55,25 +55,39 @@ class BotAutomationService : Service() {
                 }
 
                 serviceScope.launch {
-                    val gate = container.gateStateController.verifyNow(showCheckingState = false)
-                    if (gate !is com.example.core.sync.GateState.Approved) {
+                    val alreadyApproved = container.gateStateController.isCurrentlyApproved()
+                    val approved = if (alreadyApproved) {
+                        true
+                    } else {
+                        container.gateStateController.verifyNow(showCheckingState = false) is
+                            com.example.core.sync.GateState.Approved
+                    }
+
+                    if (!approved) {
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
                         return@launch
                     }
-                    val config = container.configRepository.configFlow.first()
-                    container.engine.startBot(config)
-                }
 
-                serviceScope.launch {
+                    val config = container.configRepository.configFlow.first()
+                    val started = container.engine.startBot(config)
+                    if (!started) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                        return@launch
+                    }
+
+                    var seenRunning = container.engine.botState.value.isRunning
                     container.engine.botState.collect { state ->
                         val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                         if (state.isRunning) {
+                            seenRunning = true
                             val text = "${state.currentAction} • OK: ${state.okCount} | Fail: ${state.failCount + state.loginFailCount}"
                             mgr.notify(NOTIFICATION_ID, buildNotification(text))
-                        } else {
+                        } else if (seenRunning) {
                             stopForeground(STOP_FOREGROUND_REMOVE)
                             stopSelf()
+                            return@collect
                         }
                     }
                 }

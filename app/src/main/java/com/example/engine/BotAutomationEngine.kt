@@ -102,28 +102,29 @@ class BotAutomationEngine(
         _botState.update { it.copy(logs = emptyList()) }
     }
 
-    fun startBot(config: AppConfig) {
-        if (botJob?.isActive == true) return
+    fun startBot(config: AppConfig): Boolean {
+        if (botJob?.isActive == true) return true
         if (!RuntimeLeaseVault.verifyLease(appContext)) {
             addBotLog(LogLevel.ERR, "Access session expired or invalid.")
-            return
+            return false
         }
 
         if (telegram.authState.value !is TelegramAuthState.Ready) {
             addBotLog(LogLevel.ERR, "Telegram session not connected. Connect in Telegram tab first.")
-            return
+            return false
+        }
+
+        _botState.update {
+            it.copy(
+                isRunning = true,
+                currentAction = "Starting...",
+                currentTask = "—",
+                startTimeMs = System.currentTimeMillis(),
+                cooldownRemainingSec = 0
+            )
         }
 
         botJob = scope.launch {
-            _botState.update {
-                it.copy(
-                    isRunning = true,
-                    currentAction = "Starting...",
-                    currentTask = "—",
-                    startTimeMs = System.currentTimeMillis(),
-                    cooldownRemainingSec = 0
-                )
-            }
 
             try {
                 val backupName = vault.backupQueue()
@@ -225,11 +226,12 @@ class BotAutomationEngine(
                                 addBotLog(LogLevel.OK, "Logged in: @${info.username}")
                                 _botState.update { it.copy(currentAction = "Changing Profile...") }
 
+                                val targetFirstName = taskResult.firstName.ifBlank { info.firstName }
                                 val editRes = InstagramApiClient.changeProfile(
                                     sessionId = sid,
                                     info = info,
                                     newUsername = taskResult.username,
-                                    newFirstName = taskResult.firstName,
+                                    newFirstName = targetFirstName,
                                     fullCookie = cookieLine
                                 )
 
@@ -312,6 +314,7 @@ class BotAutomationEngine(
                 }
             }
         }
+        return true
     }
 
     fun stopBot() {
@@ -414,11 +417,20 @@ class BotAutomationEngine(
             }
         }
 
-        // Step 5: Wait for task overview (handles BOTH "Slots left: 129616/150000" & "Available this hour: 2429/2700")
+        // Step 5: Wait for task overview (TaskCool, Taksly, and Inbox Deal including Bengali limit)
         val infoMsgs = telegram.waitForNewBotMessages(
             chatId = chatId,
             afterMessageId = anchorId,
-            keywords = listOf("Available this hour", "Slots left", "Review time", "Start"),
+            keywords = listOf(
+                "Available this hour",
+                "Slots left",
+                "Review time",
+                "বাকি লিমিট",
+                "জমা দিতে চান",
+                "Single account",
+                "Instagram Cookies",
+                "Start"
+            ),
             tries = 12,
             delayMs = 1_000L
         )
@@ -428,13 +440,14 @@ class BotAutomationEngine(
         }
         anchorId = infoMsgs.maxOf { it.id }
 
-        val overviewText = infoMsgs.joinToString("\n") { telegram.extractMessageText(it) }
-            .replace("`", "")
-            .replace("'", "")
-            .replace("\"", "")
+        val overviewText = normalizeDigits(
+            infoMsgs.joinToString("\n") { telegram.extractMessageText(it) }
+                .replace("`", "")
+                .replace("'", "")
+                .replace("\"", "")
+        )
 
-        val avail = Regex("(?:Available this hour|Slots left)\\s*:\\s*(\\d+)", RegexOption.IGNORE_CASE)
-            .find(overviewText)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: -1
+        val avail = parseRemainingSlots(overviewText)
 
         if (avail >= 0) {
             addBotLog(LogLevel.INFO, "Available slots: $avail")
@@ -447,20 +460,22 @@ class BotAutomationEngine(
             }
         }
 
-        // Step 6: Click Start button (matches "▶️ Start task", "▶️ Start", or custom)
+        // Step 6: Click Start / Single account button
         _botState.update { it.copy(currentAction = "Requesting Start...") }
         val startClicked = telegram.clickButtonMatching(chatId, config.startTaskButton) ||
+            telegram.clickButtonMatching(chatId, "Single account") ||
+            telegram.clickButtonMatching(chatId, "Start task") ||
             telegram.clickButtonMatching(chatId, "Start")
         if (!startClicked) {
-            addBotLog(LogLevel.ERR, "Start button not found on bot keyboard!")
+            addBotLog(LogLevel.ERR, "Start / Single account button not found on bot keyboard!")
             return null
         }
 
-        // Step 7: Wait for task details (handles BOTH "Full name:" and "First name:", plus "Login:")
+        // Step 7: Wait for task details ("Full name"/"First name"+"Login", OR "@inboxdeal_bot" Username+Password only)
         _botState.update { it.copy(currentAction = "Fetching Task...") }
         val taskMsg = telegram.waitForBotMessage(
             chatId = chatId,
-            keywords = listOf("Full name", "First name", "Login", "ogin"),
+            keywords = listOf("Full name", "First name", "Username", "Login", "ogin", "Submit Cookies"),
             afterMessageId = anchorId,
             tries = 15,
             delayMs = 1_200L
@@ -469,41 +484,36 @@ class BotAutomationEngine(
             return null
         }
 
-        val fnMatch = Regex("(?:First\\s*name|Full\\s*name)\\s*:?\\s*(.+)", RegexOption.IGNORE_CASE).find(taskMsg)
-        val lgMatch = Regex("(?:Login|ogin|Username)\\s*:?\\s*([A-Za-z0-9._]+)", RegexOption.IGNORE_CASE)
-            .find(taskMsg)
-
-        if (fnMatch == null || lgMatch == null) {
-            addBotLog(LogLevel.WARN, "Could not parse Full/First name or Login from bot reply.")
+        val parsedPayload = parseTaskPayload(taskMsg)
+        if (parsedPayload == null) {
+            addBotLog(LogLevel.WARN, "Could not parse valid Login or Username from bot reply.")
             return null
         }
 
-        var firstName = fnMatch.groupValues[1].lineSequence().first().trim()
-        firstName = firstName.split(Regex("\\s*(?:Login|ogin|Password)", RegexOption.IGNORE_CASE))
-            .first().trim()
-        val loginUsername = lgMatch.groupValues[1].trim()
-
-        if (firstName.length > 30 || loginUsername.length > 30) {
-            addBotLog(LogLevel.WARN, "Invalid task (>30 chars)")
-            return null
+        val displayLabel = if (parsedPayload.firstName.isNotBlank()) {
+            "${parsedPayload.firstName} | @${parsedPayload.username}"
+        } else {
+            "@${parsedPayload.username}"
         }
-
-        addBotLog(LogLevel.OK, "Task received: $firstName | @$loginUsername")
-        _botState.update { it.copy(currentTask = "@$loginUsername") }
-        return BotTaskPayload(firstName = firstName, username = loginUsername)
+        addBotLog(LogLevel.OK, "Task received: $displayLabel")
+        _botState.update { it.copy(currentTask = "@${parsedPayload.username}") }
+        return parsedPayload
     }
 
     private suspend fun submitTaskToBot(chatId: Long, cookieOnly: String, config: AppConfig) {
         val preset = config.activePreset
-        val preSubmitId = telegram.getLatestIncomingMessageId(chatId)
+        var latestMsgId = telegram.getLatestIncomingMessageId(chatId)
 
         // Wait briefly in case "Please send the account" / 2FA prompt arrived right after credentials
         val promptMsgs = telegram.waitForNewBotMessages(
             chatId = chatId,
-            afterMessageId = preSubmitId,
+            afterMessageId = latestMsgId,
             tries = 2,
-            delayMs = 800L
+            delayMs = 700L
         )
+        if (promptMsgs.isNotEmpty()) {
+            latestMsgId = promptMsgs.maxOf { it.id }
+        }
         val promptText = promptMsgs.joinToString("\n") { telegram.extractMessageText(it) }
         val asksForTwoFa = listOf("2FA key", "2fa", "FA key").any {
             promptText.contains(it, ignoreCase = true)
@@ -513,12 +523,31 @@ class BotAutomationEngine(
             addBotLog(LogLevel.INFO, "Sending Task 2FA Key...")
             safeSend(chatId, config.taskTwoFaKey)
             delay(1_000L)
+            latestMsgId = telegram.getLatestIncomingMessageId(chatId)
         }
 
-        val beforeCookieId = telegram.getLatestIncomingMessageId(chatId)
+        // Handle @inboxdeal_bot two-step flow: click "📤 Submit Cookies" -> wait for "Enter Cookies:"
+        if (telegram.hasButtonMatching(chatId, "Submit Cookies")) {
+            addBotLog(LogLevel.INFO, "Clicking 'Submit Cookies'...")
+            val clickedSubmit = telegram.clickButtonMatching(chatId, "Submit Cookies")
+            if (clickedSubmit) {
+                val enterCookieMsgs = telegram.waitForNewBotMessages(
+                    chatId = chatId,
+                    afterMessageId = latestMsgId,
+                    keywords = listOf("Enter Cookies", "Send Cookies", "Cookies", "জমা"),
+                    tries = 10,
+                    delayMs = 900L
+                )
+                if (enterCookieMsgs.isNotEmpty()) {
+                    latestMsgId = enterCookieMsgs.maxOf { it.id }
+                }
+            }
+        }
+
+        val beforeCookieId = maxOf(latestMsgId, telegram.getLatestIncomingMessageId(chatId))
         safeSend(chatId, cookieOnly)
 
-        // Wait for bot reply to cookie submission (e.g. "Press the button to confirm registration")
+        // Wait for bot reply to cookie submission
         val replyMsgs = telegram.waitForNewBotMessages(
             chatId = chatId,
             afterMessageId = beforeCookieId,
@@ -533,9 +562,9 @@ class BotAutomationEngine(
             addBotLog(LogLevel.INFO, "Bot: ${replyText.take(65)}")
         }
 
-        // Click Account registered button if configured or present on the bot's keyboard
-        val confirmBtn = config.confirmRegisteredButton.trim().ifEmpty { "Account registered" }
-        if (telegram.hasButtonMatching(chatId, confirmBtn)) {
+        // Click Account registered button if configured or present on the bot's keyboard (e.g. Taksly Bot)
+        val confirmBtn = config.confirmRegisteredButton.trim()
+        if (confirmBtn.isNotEmpty() && telegram.hasButtonMatching(chatId, confirmBtn)) {
             addBotLog(LogLevel.INFO, "Clicking '$confirmBtn'...")
             val clicked = telegram.clickButtonMatching(chatId, confirmBtn)
             if (clicked) {
@@ -555,6 +584,46 @@ class BotAutomationEngine(
             }
         }
         addBotLog(LogLevel.OK, "Task registered on ${config.targetBotUsername}!")
+    }
+
+    companion object {
+        internal fun normalizeDigits(input: String): String {
+            val sb = StringBuilder(input.length)
+            for (ch in input) {
+                when (ch) {
+                    in '০'..'৯' -> sb.append(('0'.code + (ch.code - '০'.code)).toChar())
+                    else -> sb.append(ch)
+                }
+            }
+            return sb.toString()
+        }
+
+        internal fun parseRemainingSlots(overviewText: String): Int {
+            val normalized = normalizeDigits(
+                overviewText
+                    .replace("`", "")
+                    .replace("'", "")
+                    .replace("\"", "")
+            )
+            return Regex("(?:Available this hour|Slots left|বাকি লিমিট)\\s*:?\\s*(\\d+)", RegexOption.IGNORE_CASE)
+                .find(normalized)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: -1
+        }
+
+        internal fun parseTaskPayload(taskMsg: String): BotTaskPayload? {
+            val fnMatch = Regex("(?:First\\s*name|Full\\s*name)\\s*:?\\s*(.+)", RegexOption.IGNORE_CASE).find(taskMsg)
+            val lgMatch = Regex("(?:Login|ogin|Username)\\s*:?\\s*([A-Za-z0-9._]+)", RegexOption.IGNORE_CASE)
+                .find(taskMsg) ?: return null
+
+            var firstName = fnMatch?.groupValues?.getOrNull(1)?.lineSequence()?.firstOrNull()?.trim().orEmpty()
+            firstName = firstName.split(Regex("\\s*(?:Login|ogin|Username|Password)", RegexOption.IGNORE_CASE))
+                .first().trim()
+            val loginUsername = lgMatch.groupValues[1].trim()
+
+            if (firstName.length > 30 || loginUsername.length > 30) {
+                return null
+            }
+            return BotTaskPayload(firstName = firstName, username = loginUsername)
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════

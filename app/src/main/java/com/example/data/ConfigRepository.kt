@@ -44,7 +44,7 @@ class ConfigRepository(private val context: Context) {
         val presets = if (presetsJson.isNullOrBlank()) {
             AppConfig.defaultRatePresets()
         } else {
-            decodePresets(presetsJson).map { preset ->
+            val migrated = decodePresets(presetsJson).map { preset ->
                 when (preset.id) {
                     AppConfig.DEFAULT_PRESET_NO_2FA_ID if preset.categoryButton == "Insta" ->
                         preset.copy(categoryButton = "")
@@ -55,6 +55,14 @@ class ConfigRepository(private val context: Context) {
                     else -> preset
                 }
             }.ifEmpty { AppConfig.defaultRatePresets() }
+
+            if (migrated.none { it.id == AppConfig.DEFAULT_PRESET_INBOXDEAL_IG_ID }) {
+                val inboxPreset = AppConfig.defaultRatePresets()
+                    .first { it.id == AppConfig.DEFAULT_PRESET_INBOXDEAL_IG_ID }
+                migrated + inboxPreset
+            } else {
+                migrated
+            }
         }
         AppConfig(
             apiId = prefs[Keys.API_ID] ?: "",

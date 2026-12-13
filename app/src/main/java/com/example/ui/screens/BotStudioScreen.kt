@@ -52,7 +52,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.model.AppConfig
 import com.example.model.TaskRatePreset
 import com.example.ui.components.GlassCard
@@ -157,8 +160,9 @@ fun BotStudioScreen(
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 52.dp)
                             .testTag("quick_profile_taskcool"),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(
                             1.dp,
@@ -167,10 +171,14 @@ fun BotStudioScreen(
                         )
                     ) {
                         Text(
-                            text = "TaskCool (@taskazk_bot)",
+                            text = "TaskCool\n@taskazk_bot",
                             color = if (targetBot.equals("@taskazk_bot", ignoreCase = true)) OjanthaColors.Gold
                             else OjanthaColors.TextSub,
-                            maxLines = 1
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -197,8 +205,9 @@ fun BotStudioScreen(
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 52.dp)
                             .testTag("quick_profile_taksly"),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(
                             1.dp,
@@ -207,10 +216,59 @@ fun BotStudioScreen(
                         )
                     ) {
                         Text(
-                            text = "Taksly (@Taskl1_bot)",
+                            text = "Taksly\n@Taskl1_bot",
                             color = if (targetBot.equals("@Taskl1_bot", ignoreCase = true)) OjanthaColors.Gold
                             else OjanthaColors.TextSub,
-                            maxLines = 1
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            targetBot = "@inboxdeal_bot"
+                            startCmd = "/start"
+                            tasksBtn = "Tasks"
+                            startBtn = "Single account"
+                            confirmBtn = ""
+                            onSelectPreset(AppConfig.DEFAULT_PRESET_INBOXDEAL_IG_ID)
+                            onSaveBotSettings(
+                                "@inboxdeal_bot",
+                                "/start",
+                                "Tasks",
+                                "Single account",
+                                "",
+                                twoFaKey,
+                                batchLimit.toIntOrNull() ?: 20,
+                                batchCooldown.toIntOrNull() ?: 5,
+                                hourlyCooldown.toIntOrNull() ?: 10,
+                                checkerDelay.toLongOrNull() ?: 1200L
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .testTag("quick_profile_inboxdeal"),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (targetBot.equals("@inboxdeal_bot", ignoreCase = true)) OjanthaColors.Gold
+                            else OjanthaColors.CardBorder
+                        )
+                    ) {
+                        Text(
+                            text = "InboxDeal\n@inboxdeal_bot",
+                            color = if (targetBot.equals("@inboxdeal_bot", ignoreCase = true)) OjanthaColors.Gold
+                            else OjanthaColors.TextSub,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

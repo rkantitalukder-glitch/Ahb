@@ -54,6 +54,7 @@ data class AppConfig(
         const val DEFAULT_PRESET_COOKIE_035_ID = "preset_cookie_0350"
         const val DEFAULT_PRESET_CREATE_030_ID = "preset_create_0300"
         const val DEFAULT_PRESET_2FA_035_ID = "preset_2fa_0350"
+        const val DEFAULT_PRESET_INBOXDEAL_IG_ID = "preset_inboxdeal_ig"
 
         fun defaultRatePresets(): List<TaskRatePreset> = listOf(
             TaskRatePreset(
@@ -95,6 +96,14 @@ data class AppConfig(
                 taskButton = "Create Inst (2FA) ($0.0350)",
                 rateUsd = 0.0350,
                 requiresTwoFa = true
+            ),
+            TaskRatePreset(
+                id = DEFAULT_PRESET_INBOXDEAL_IG_ID,
+                label = "🍪 Instagram Cookies (৳5)",
+                categoryButton = "",
+                taskButton = "🍪 Instagram Cookies",
+                rateUsd = 0.0420,
+                requiresTwoFa = false
             )
         )
     }

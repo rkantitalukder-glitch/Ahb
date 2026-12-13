@@ -167,7 +167,11 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
                     _selectedTab.value = AppTab.BOT_STUDIO
                     return@withApprovedGate
                 }
-                BotAutomationService.start(getApplication())
+                runCatching {
+                    BotAutomationService.start(getApplication())
+                }.onFailure {
+                    engine.startBot(cfg)
+                }
                 emitToast("Engine started targeting ${cfg.targetBotUsername}")
             }
         }
