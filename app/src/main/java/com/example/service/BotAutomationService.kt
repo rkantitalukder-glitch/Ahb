@@ -55,6 +55,12 @@ class BotAutomationService : Service() {
                 }
 
                 serviceScope.launch {
+                    val gate = container.gateStateController.verifyNow(showCheckingState = false)
+                    if (gate !is com.example.core.sync.GateState.Approved) {
+                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        stopSelf()
+                        return@launch
+                    }
                     val config = container.configRepository.configFlow.first()
                     container.engine.startBot(config)
                 }

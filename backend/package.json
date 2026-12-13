@@ -1,0 +1,16 @@
+{
+  "name": "ojantha-nexus-license-gate",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Authenticated fail-closed license and force-update proxy for private GitHub repository rkantitalukder-glitch/-ojantha-nexus-license",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

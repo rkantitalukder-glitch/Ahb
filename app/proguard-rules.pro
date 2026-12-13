@@ -1,20 +1,23 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Aggressive R8 Obfuscation & Anti-Reverse-Engineering Rules
+-repackageclasses 'o'
+-allowaccessmodification
+-overloadaggressively
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Strip all android.util.Log calls in release builds
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int i(...);
+    public static int w(...);
+    public static int d(...);
+    public static int e(...);
+    public static int wtf(...);
+}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Keep realistic decoy packages visible in DEX as misdirection
+-keep class com.example.license.** { *; }
+-keep class com.example.auth.** { *; }
+-keep class com.example.update.** { *; }
 
 # Keep TDLib JNI and API model classes
 -keep class org.drinkless.tdlib.** { *; }

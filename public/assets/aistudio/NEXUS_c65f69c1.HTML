@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#050817">
+<title>OJANTHA NEXUS — Secure Access</title>
+<style>
+:root{
+  --bg:#050817;--panel:rgba(17,25,55,.78);--line:rgba(130,111,255,.28);
+  --violet:#8b35ff;--cyan:#00d9ff;--muted:#9ba8ca;--white:#f5f7ff;
+  --green:#00e58a;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;min-height:100vh;color:var(--white);
+  font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  background:
+    radial-gradient(ellipse at 50% 33%,rgba(81,42,191,.20),transparent 36%),
+    radial-gradient(ellipse at 100% 65%,rgba(0,174,255,.12),transparent 35%),
+    radial-gradient(ellipse at 0% 90%,rgba(111,29,255,.13),transparent 30%),var(--bg);
+  display:flex;justify-content:center;padding:28px 16px 34px;overflow-x:hidden;
+}
+.shell{width:min(100%,480px);position:relative}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 2px 48px}
+.brand{display:flex;align-items:center;gap:13px;min-width:0}
+.logo{
+ width:58px;height:58px;border-radius:18px;display:grid;place-items:center;
+ font-weight:800;font-size:22px;letter-spacing:-1px;color:white;
+ background:linear-gradient(135deg,#05c9ff,#6736ff 55%,#a42cff);
+ box-shadow:0 0 28px #663dff55,inset 0 1px 0 #ffffff66;border:1px solid #ffffff38
+}
+.brandname{font-size:17px;letter-spacing:1.2px;font-weight:750;white-space:nowrap}
+.sub{font-size:9px;letter-spacing:2.4px;color:#9ca8ca;margin-top:6px}
+.secure{border:1px solid #00d98a55;border-radius:30px;padding:10px 12px;
+ color:#c8d8e9;font-size:10px;letter-spacing:1px;white-space:nowrap;background:#071c1b88}
+.dot{display:inline-block;width:7px;height:7px;background:var(--green);border-radius:50%;margin-right:7px;box-shadow:0 0 10px var(--green)}
+.hud{width:154px;height:154px;margin:0 auto 35px;border-radius:50%;display:grid;place-items:center;position:relative;
+ background:conic-gradient(from 30deg,transparent 0 20%,var(--cyan),transparent 42%,var(--violet),transparent 78%);
+ padding:2px;filter:drop-shadow(0 0 17px #743cff55)}
+.hud:before{content:"";position:absolute;inset:8px;border:1px dashed #7183d866;border-radius:50%}
+.hudinner{width:118px;height:118px;border-radius:32px;display:grid;place-items:center;
+ background:linear-gradient(145deg,#17264b,#10172f);border:1px solid #8296ff55;box-shadow:inset 0 0 30px #5674ff18}
+.shield{font-size:54px;color:#64eaff;text-shadow:0 0 18px #00d9ff99}
+.eyebrow{text-align:center;color:#65dfff;font-size:11px;letter-spacing:4px;font-weight:700;margin-bottom:15px}
+h1{text-align:center;font-size:clamp(28px,7vw,36px);line-height:1.16;letter-spacing:-1.5px;margin:0 0 12px}
+h1 span{background:linear-gradient(90deg,#c26aff,#35cfff);background-clip:text;color:transparent}
+.lead{text-align:center;color:var(--muted);font-size:14px;line-height:1.6;margin:0 auto 30px;max-width:350px}
+.panel{padding:22px 18px 18px;border:1px solid #8292d13d;border-radius:27px;
+ background:linear-gradient(145deg,rgba(22,31,62,.91),rgba(13,18,39,.91));
+ box-shadow:0 18px 60px #0007,inset 0 1px 0 #ffffff0b;backdrop-filter:blur(18px)}
+.steps{display:grid;grid-template-columns:1fr 1fr 1fr;position:relative;margin:0 0 25px;text-align:center}
+.steps:before{content:"";height:2px;background:#354063;position:absolute;left:16%;right:16%;top:17px}
+.step{position:relative;z-index:1;font-size:10px;color:#aeb9d7;letter-spacing:.5px}
+.bubble{width:35px;height:35px;border-radius:50%;margin:0 auto 9px;display:grid;place-items:center;
+ background:#222c59;border:1px solid #766bff;color:#b8c5ff;font-size:14px;box-shadow:0 0 13px #654cff22}
+.step.done .bubble{background:#07533e;border-color:#00df9a;color:#8dffce}
+.step.active .bubble{background:#3920a2;border:2px solid #9b75ff;box-shadow:0 0 18px #874cff88}
+.device{border:1px solid #6865d477;border-radius:21px;padding:19px 17px 16px;
+ background:linear-gradient(130deg,#19264b,#17183d 75%);box-shadow:inset 0 0 30px #8a4cff0c}
+.devicehead{display:flex;justify-content:space-between;align-items:center;color:#aab8da;font-size:10px;letter-spacing:2px}
+.status{padding:7px 12px;border-radius:20px;background:#064d3b;color:#67f5c0;border:1px solid #00d99a55;font-size:9px;letter-spacing:1px}
+.deviceid{font-size:clamp(17px,4.8vw,22px);letter-spacing:1.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:22px 0}
+.copy{width:100%;border:1px solid #59658d;border-radius:14px;padding:15px 12px;color:#f3f5ff;
+ background:#ffffff08;font-size:13px;font-weight:650;letter-spacing:.8px;cursor:pointer}
+.copy:active,.verify:active{transform:scale(.985)}
+.note{display:flex;gap:12px;align-items:flex-start;color:#a8b3d0;font-size:12px;line-height:1.55;margin:18px 3px 0}
+.info{flex:0 0 25px;height:25px;border-radius:8px;background:#1c3261;display:grid;place-items:center;color:#8bdfff;font-weight:800}
+.verify{width:100%;margin:23px 0 0;border:1px solid #9b8aff88;border-radius:18px;padding:18px 12px;
+ color:white;font-size:15px;font-weight:800;letter-spacing:1px;cursor:pointer;
+ background:linear-gradient(100deg,#8528f5,#4936e8 55%,#00aeea);
+ box-shadow:0 10px 30px #642dff44,inset 0 1px 0 #ffffff55}
+.footer{text-align:center;color:#7381a5;font-size:11px;line-height:1.8;margin:26px 0 0}
+.footer strong{color:#b98aff;letter-spacing:1px}
+.toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,20px);opacity:0;
+ background:#142344;border:1px solid #5c67a8;border-radius:12px;padding:11px 17px;font-size:12px;
+ transition:.25s;pointer-events:none;white-space:nowrap}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+@media(max-width:360px){.secure{font-size:8px;padding:9px}.top{margin-bottom:38px}.panel{padding:18px 13px}}
+</style>
+</head>
+<body>
+<main class="shell">
+  <header class="top">
+    <div class="brand">
+      <div class="logo">ON</div>
+      <div><div class="brandname">OJANTHA <span style="color:#a66bff">NEXUS</span></div>
+      <div class="sub">PREMIUM AUTOMATION SUITE</div></div>
+    </div>
+    <div class="secure"><i class="dot"></i>SECURE CHECK</div>
+  </header>
+
+  <div class="hud"><div class="hudinner"><div class="shield">⬡</div></div></div>
+  <div class="eyebrow">DEVICE AUTHENTICATION</div>
+  <h1>Verify <span>your device</span></h1>
+  <p class="lead">Confirm your device to continue securely.</p>
+
+  <section class="panel">
+    <div class="steps">
+      <div class="step done"><div class="bubble">✓</div>CONNECTED</div>
+      <div class="step active"><div class="bubble">●</div>DEVICE READ</div>
+      <div class="step"><div class="bubble">▣</div>LICENSE</div>
+    </div>
+
+    <div class="device">
+      <div class="devicehead"><span>YOUR DEVICE ID</span><span class="status">READY</span></div>
+      <div class="deviceid" id="deviceId">NX7A-4C92-81BD-2F60</div>
+      <button class="copy" id="copyBtn" type="button">▢ &nbsp; COPY DEVICE ID</button>
+    </div>
+
+    <div class="note"><div class="info">i</div>
+      <div>License activation required. Send your device ID to the administrator to request access.</div>
+    </div>
+  </section>
+
+  <button class="verify" id="verifyBtn" type="button">⬡ &nbsp; VERIFY ACCESS</button>
+  <footer class="footer">Protected access for <strong>OJANTHA NEXUS</strong><br>
+    License status must be verified securely by the app server.</footer>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+const toast = (message) => {
+  const el = document.getElementById('toast');
+  el.textContent = message; el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 2200);
+};
+document.getElementById('copyBtn').addEventListener('click', async () => {
+  const id = document.getElementById('deviceId').textContent.trim();
+  try { await navigator.clipboard.writeText(id); toast('Device ID copied'); }
+  catch (_) { toast('Clipboard unavailable in this preview'); }
+});
+document.getElementById('verifyBtn').addEventListener('click', () => {
+  toast('Connect this button to your secure license API');
+});
+</script>
+</body>
+</html>

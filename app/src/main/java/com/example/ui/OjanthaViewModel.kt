@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.OjanthaContainer
+import com.example.core.sync.GateState
 import com.example.model.AppConfig
 import com.example.model.AppTab
 import com.example.model.BotEngineState
@@ -16,6 +17,7 @@ import com.example.model.ProfileChangerState
 import com.example.model.TaskRatePreset
 import com.example.model.TelegramAuthState
 import com.example.service.BotAutomationService
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -24,15 +26,19 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class OjanthaViewModel(application: Application) : AndroidViewModel(application) {
 
     private val container = OjanthaContainer.get(application)
+    private val gateController = container.gateStateController
     private val configRepo = container.configRepository
     private val vaultRepo = container.cookieVaultRepository
     private val telegram = container.telegramClientManager
     private val engine = container.engine
+
+    val gateState: StateFlow<GateState> = gateController.gateState
 
     val config: StateFlow<AppConfig> = configRepo.configFlow.stateIn(
         scope = viewModelScope,
@@ -56,32 +62,89 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
     private val _toastMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toastMessage = _toastMessage.asSharedFlow()
 
+    private var autoConnectTriggered = false
+
     init {
         viewModelScope.launch {
-            val cfg = configRepo.configFlow.first()
-            val parsedId = cfg.apiId.trim().toIntOrNull()
-            if (
-                parsedId != null &&
-                parsedId > 0 &&
-                cfg.apiHash.isNotBlank() &&
-                telegram.hasLocalSession(cfg.sessionName)
-            ) {
-                telegram.connect(
-                    apiId = parsedId,
-                    apiHash = cfg.apiHash,
-                    phoneNumber = cfg.phoneNumber,
-                    cloudPassword = cfg.telegramPassword,
-                    sessionName = cfg.sessionName
-                )
+            verifyAndSyncGate(showChecking = true)
+            while (isActive) {
+                delay(45_000L)
+                verifyAndSyncGate(showChecking = false)
+            }
+        }
+    }
+
+    fun refreshSecurityGate(showChecking: Boolean = true) {
+        viewModelScope.launch {
+            verifyAndSyncGate(showChecking = showChecking)
+        }
+    }
+
+    private suspend fun verifyAndSyncGate(showChecking: Boolean): GateState {
+        val resolved = gateController.verifyNow(showCheckingState = showChecking)
+        if (resolved !is GateState.Approved) {
+            haltAllEngines()
+        } else if (!autoConnectTriggered) {
+            autoConnectTriggered = true
+            autoConnectSavedTelegram()
+        }
+        return resolved
+    }
+
+    private suspend fun autoConnectSavedTelegram() {
+        val cfg = configRepo.configFlow.first()
+        val parsedId = cfg.apiId.trim().toIntOrNull()
+        if (
+            parsedId != null &&
+            parsedId > 0 &&
+            cfg.apiHash.isNotBlank() &&
+            telegram.hasLocalSession(cfg.sessionName)
+        ) {
+            telegram.connect(
+                apiId = parsedId,
+                apiHash = cfg.apiHash,
+                phoneNumber = cfg.phoneNumber,
+                cloudPassword = cfg.telegramPassword,
+                sessionName = cfg.sessionName
+            )
+        }
+    }
+
+    private fun haltAllEngines() {
+        if (botState.value.isRunning) {
+            BotAutomationService.stop(getApplication())
+            engine.stopBot()
+        }
+        if (checkerState.value.isChecking) {
+            engine.stopLiveCheck()
+        }
+        if (profileChangerState.value.isRunning) {
+            engine.stopProfileChanger()
+        }
+    }
+
+    private inline fun withApprovedGate(crossinline block: suspend () -> Unit) {
+        viewModelScope.launch {
+            if (!gateController.isCurrentlyApproved()) {
+                verifyAndSyncGate(showChecking = true)
+                return@launch
+            }
+            val live = verifyAndSyncGate(showChecking = false)
+            if (live is GateState.Approved) {
+                block()
+            } else {
+                emitToast("Access verification required")
             }
         }
     }
 
     fun selectTab(tab: AppTab) {
+        if (!gateController.isCurrentlyApproved()) return
         _selectedTab.value = tab
     }
 
     fun selectEngineMode(mode: EngineMode) {
+        if (!gateController.isCurrentlyApproved()) return
         _selectedEngineMode.value = mode
     }
 
@@ -92,26 +155,28 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
             engine.stopBot()
             emitToast("Bot engine stopped")
         } else {
-            val cfg = config.value
-            if (telegramAuthState.value !is TelegramAuthState.Ready) {
-                emitToast("Connect Telegram in the Telegram tab first")
-                _selectedTab.value = AppTab.TELEGRAM
-                return
+            withApprovedGate {
+                val cfg = config.value
+                if (telegramAuthState.value !is TelegramAuthState.Ready) {
+                    emitToast("Connect Telegram in the Telegram tab first")
+                    _selectedTab.value = AppTab.TELEGRAM
+                    return@withApprovedGate
+                }
+                if (cfg.targetBotUsername.isBlank()) {
+                    emitToast("Enter Target Bot Username in Bot Studio")
+                    _selectedTab.value = AppTab.BOT_STUDIO
+                    return@withApprovedGate
+                }
+                BotAutomationService.start(getApplication())
+                emitToast("Engine started targeting ${cfg.targetBotUsername}")
             }
-            if (cfg.targetBotUsername.isBlank()) {
-                emitToast("Enter Target Bot Username in Bot Studio")
-                _selectedTab.value = AppTab.BOT_STUDIO
-                return
-            }
-            BotAutomationService.start(getApplication())
-            emitToast("Engine started targeting ${cfg.targetBotUsername}")
         }
     }
 
     fun clearBotLogs() = engine.clearBotLogs()
 
     fun selectPreset(presetId: String) {
-        viewModelScope.launch {
+        withApprovedGate {
             configRepo.selectPreset(presetId)
             val name = config.value.ratePresets.firstOrNull { it.id == presetId }?.label ?: "Preset"
             emitToast("Active rate: $name")
@@ -130,7 +195,7 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
         hourlyZeroCooldownMinutes: Int,
         checkerDelayMs: Long
     ) {
-        viewModelScope.launch {
+        withApprovedGate {
             configRepo.saveBotSettings(
                 targetBotUsername = targetBotUsername,
                 startCommand = startCommand,
@@ -148,21 +213,21 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun upsertPreset(preset: TaskRatePreset) {
-        viewModelScope.launch {
+        withApprovedGate {
             configRepo.upsertPreset(preset, selectAfterSave = true)
             emitToast("Rate preset saved & activated")
         }
     }
 
     fun deletePreset(presetId: String) {
-        viewModelScope.launch {
+        withApprovedGate {
             configRepo.deletePreset(presetId)
             emitToast("Preset removed")
         }
     }
 
     fun resetPresetsToDefault() {
-        viewModelScope.launch {
+        withApprovedGate {
             configRepo.resetPresetsToDefault()
             emitToast("Default presets restored")
         }
@@ -186,7 +251,7 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
             emitToast("Enter phone number for first-time login (or choose a saved session)")
             return
         }
-        viewModelScope.launch {
+        withApprovedGate {
             configRepo.saveTelegramCredentials(apiId, apiHash, phoneNumber, cloudPassword, safeSession)
             telegram.connect(parsedId, apiHash.trim(), phoneNumber.trim(), cloudPassword, safeSession)
         }
@@ -199,7 +264,7 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
             emitToast("Enter API ID & API Hash first, then tap session")
             return
         }
-        viewModelScope.launch {
+        withApprovedGate {
             configRepo.saveSessionName(sessionName)
             telegram.connect(parsedId, cfg.apiHash, cfg.phoneNumber, cfg.telegramPassword, sessionName)
             emitToast("Resuming session: $sessionName")
@@ -216,7 +281,9 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
             emitToast("Enter the Telegram verification code")
             return
         }
-        telegram.submitVerificationCode(code)
+        withApprovedGate {
+            telegram.submitVerificationCode(code)
+        }
     }
 
     fun submitTelegramPassword(password: String) {
@@ -224,7 +291,9 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
             emitToast("Enter your Telegram 2FA cloud password")
             return
         }
-        telegram.submitPassword(password)
+        withApprovedGate {
+            telegram.submitPassword(password)
+        }
     }
 
     fun logoutTelegram() {
@@ -238,7 +307,7 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
 
     // ── Cookie Vault & Live Checker ──────────────────────────────────
     fun importCookiesFromText(rawText: String) {
-        viewModelScope.launch {
+        withApprovedGate {
             val count = vaultRepo.importFromText(rawText)
             emitToast(
                 if (count > 0) "Added $count new cookies to queue"
@@ -248,7 +317,7 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun importCookiesFromUri(uri: Uri) {
-        viewModelScope.launch {
+        withApprovedGate {
             val resolver = getApplication<Application>().contentResolver
             val count = vaultRepo.importFromUri(resolver, uri)
             emitToast(
@@ -259,7 +328,7 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun exportBucketToUri(uri: Uri, bucket: CookieBucket) {
-        viewModelScope.launch {
+        withApprovedGate {
             val resolver = getApplication<Application>().contentResolver
             val count = vaultRepo.exportBucketToUri(resolver, uri, bucket)
             emitToast("Exported $count ${bucket.displayName} cookies")
@@ -267,34 +336,36 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun backupQueue() {
-        viewModelScope.launch {
+        withApprovedGate {
             val name = vaultRepo.backupQueue()
             emitToast(if (name != null) "Backup saved: $name" else "Queue is empty")
         }
     }
 
     fun promoteLiveToQueue() {
-        viewModelScope.launch {
+        withApprovedGate {
             val moved = vaultRepo.promoteLiveToQueue()
             emitToast("Moved $moved live cookies to queue")
         }
     }
 
     fun clearBucket(bucket: CookieBucket) {
-        viewModelScope.launch {
+        withApprovedGate {
             vaultRepo.clearBucket(bucket)
             emitToast("Cleared ${bucket.displayName} list")
         }
     }
 
     fun deleteCookieEntry(entry: CookieEntry) {
-        viewModelScope.launch {
+        withApprovedGate {
             vaultRepo.deleteEntry(entry)
         }
     }
 
     fun startLiveChecker() {
-        engine.startLiveCheck(config.value)
+        withApprovedGate {
+            engine.startLiveCheck(config.value)
+        }
     }
 
     fun stopLiveChecker() {
@@ -310,13 +381,15 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
             emitToast("Enter First Name or Username first")
             return
         }
-        if (vaultRepo.getQueueCookies().isEmpty()) {
-            emitToast("Queue is empty — paste cookies first")
-            _selectedTab.value = AppTab.COOKIES
-            return
+        withApprovedGate {
+            if (vaultRepo.getQueueCookies().isEmpty()) {
+                emitToast("Queue is empty — paste cookies first")
+                _selectedTab.value = AppTab.COOKIES
+                return@withApprovedGate
+            }
+            engine.startProfileChanger(rawFirstNames, rawUsernames, config.value)
+            emitToast("Updating Name & Username (No Bot Push)")
         }
-        engine.startProfileChanger(rawFirstNames, rawUsernames, config.value)
-        emitToast("Updating Name & Username (No Bot Push)")
     }
 
     fun stopProfileChanger() {
@@ -327,6 +400,8 @@ class OjanthaViewModel(application: Application) : AndroidViewModel(application)
     fun clearProfileChangerLogs() {
         engine.clearProfileChangerLogs()
     }
+
+    fun showToast(msg: String) = emitToast(msg)
 
     private fun emitToast(msg: String) {
         _toastMessage.tryEmit(msg)
